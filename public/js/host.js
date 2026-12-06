@@ -7,7 +7,9 @@
 import * as C from "/js/catalog.js"
 import { standings } from "/js/model.js"
 import { miniFit, verdictWord } from "/js/board.js"
-import { phaseOf, phaseInfo, phaseRemainingMs, playOpen } from "/js/session.js"
+import { carFor } from "/js/car.js"
+import { miniBars } from "/js/carview.js"
+import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { briefView } from "/js/briefview.js"
 import { el, clock, post, login, logout, session, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, button, teamChip, WORDS, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
 
@@ -113,7 +115,8 @@ const TIMER_LINES = {
   play: "Tables lock when the timer reaches zero. A table that is not finished by then stays on the standard setup.",
   paused: "The timer is paused. Tables stay open.",
   ended: "Time is up: every table is locked. Start the timer, add minutes or reset it to reopen play.",
-  race: "The race has run. Clear the race to reopen play and use the timer again.",
+  race: "The race is on. Clear the race to reopen play and use the timer again.",
+  finish: "The race has run. Clear the race to reopen play and use the timer again.",
   readout: "The race has run. Clear the race to reopen play and use the timer again.",
 }
 
@@ -142,29 +145,52 @@ function renderTimer() {
     controls.length ? el("div", { class: "row timer-controls" }, controls) : null)
 }
 
-/** The race: run it at any time, then show the readouts; clearing it reopens play. Once it has run, the readout links sit here. */
+const raceTime = (seconds) => (seconds === null ? "did not finish" : `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0")}`)
+const clearRace = async () => (await confirmDialog("Clear the race? Its result is discarded, the grid is released and play reopens with no timer.", "Clear the race")) && act("/api/host/unrace", {}, "Race cleared: play is open")
+
+/**
+ * The race. Before it: the grid (who has entered, which cars have a driver) and Start race. While
+ * it runs: nothing to do but watch. After it: the readouts and Clear the race.
+ */
 function renderRace() {
   const s = state
+  const phase = phaseOf(s)
   if (!s.race) {
-    const none = !s.teams.length
+    const rows = standings(s)
     const go = async () => {
-      const ask = playOpen(state) ? "Run the race now? Play ends for every table, and a table that is not finished races on the standard setup." : "Run the race? A table that is not finished races on the standard setup."
-      if (await confirmDialog(ask, WORDS.runRace)) act("/api/host/race", {}, "Lights out!")
+      const ask = "Start the race? Play ends for every table. Any team that has not entered is entered with the car it has, and a car with no driver races on autopilot. Lights out is eight seconds after you confirm."
+      if (await confirmDialog(ask, WORDS.runRace)) act("/api/host/race", {}, "Five red lights…")
     }
-    return panel("race-panel", el("h2", {}, "Race"),
-      el("p", { class: "muted small" }, none ? "The race needs at least one team. Teams add themselves on the table iPads." : "Run it whenever the room is ready, with or without a timer. Running the race ends play; the projector shows it in 30 seconds."),
-      el("div", { class: "row" }, el("button", { class: "btn primary", id: "hostRunRace", disabled: none, onclick: go }, WORDS.runRace)))
+    return panel("wide race-panel", el("h2", {}, "Race"),
+      el("p", { class: "muted small" }, !rows.length ? "The race needs at least one team. Teams add themselves on the table iPads." : "Start it whenever the room is ready, with or without a timer. Teams enter from their hub when they have done as many tables as they can; one member of each team drives, on the hub's iPad or a phone."),
+      rows.length ? el("div", { class: "table-scroll" }, el("table", { class: "grid race-grid", id: "raceGrid" },
+        el("thead", {}, el("tr", {}, ["Grid", "Team", "Car", "Entered", "Driver", ""].map((h) => el("th", {}, h)))),
+        el("tbody", {}, rows.map((row) => {
+          const t = row.team
+          const seat = Boolean(s.seats?.[t.id])
+          return el("tr", { "data-team": t.id },
+            el("td", {}, el("b", {}, `P${row.position}`)),
+            el("td", { class: "team-cell" }, el("i", { class: "swatch", style: `background:${t.color}` }), el("b", {}, t.name)),
+            el("td", {}, miniBars(carFor(t, s.settings.budget, s.settings.stations).values)),
+            el("td", { class: t.entered ? "on-grid" : "muted" }, t.entered ? WORDS.onGrid : "Not yet: starts with the car it has"),
+            el("td", { class: seat ? "on-grid" : "muted" }, seat ? "Driver ready" : "Autopilot"),
+            el("td", { class: "team-admin-actions" }, seat ? button("Free seat", () => act("/api/host/seat", { team: t.id }, `${t.name}: the seat is free`), { small: true }) : null))
+        })))) : null,
+      el("div", { class: "row" }, el("button", { class: "btn primary", id: "hostRunRace", disabled: !rows.length, onclick: go }, WORDS.runRace),
+        el("span", { class: "small muted" }, `Drivers: ${location.host}/drive.html`)))
   }
-  const r = s.race.result
-  const readouts = phaseOf(s) === "readout"
-  return panel("wide race-panel", el("h2", {}, readouts ? "Race · readouts on the projector" : "Race · finished"),
+  if (phase === "race") return panel("wide race-panel", el("h2", {}, "Race · on now"),
+    el("p", { class: "muted small", id: "raceOn" }, "Five red lights, then three laps. The projector shows every car live; the race classifies itself when the cars finish. Show readouts appears here then."),
+    el("div", { class: "row" }, el("button", { class: "btn danger", id: "clearRace", onclick: clearRace }, "Clear the race")))
+  const result = s.race.result
+  return panel("wide race-panel", el("h2", {}, phase === "readout" ? "Race · readouts on the projector" : "Race · finished"),
     el("div", { class: "row" },
-      readouts ? null : el("button", { class: "btn go", id: "showReadouts", onclick: () => act("/api/host/readout", {}, "Readouts on the projector") }, "Show readouts"),
-      el("button", { class: "btn danger", id: "clearRace", onclick: async () => (await confirmDialog("Clear the race? Its result is discarded and play reopens with no timer.", "Clear the race")) && act("/api/host/unrace", {}, "Race cleared: play is open") }, "Clear the race")),
+      phase === "readout" ? null : el("button", { class: "btn go", id: "showReadouts", onclick: () => act("/api/host/readout", {}, "Readouts on the projector") }, "Show readouts"),
+      el("button", { class: "btn danger", id: "clearRace", onclick: clearRace }, "Clear the race")),
     el("p", { class: "small muted" }, "Each team's readout opens on one screen, ready for a screenshot. Show readouts makes the projector cycle through them, then What we learned."),
-    el("div", { class: "readout-links", id: "readoutLinks" }, r.standings.map((row, i) => {
-      const t = s.teams.find((x) => x.id === row.id)
-      return el("a", { class: "readout-link", href: `/race.html?team=${encodeURIComponent(row.id)}`, target: "_blank", style: `--c:${row.color}` }, el("b", {}, `${i + 1}. ${t?.name || row.name}`), el("span", { class: "small muted" }, `P${r.results.find((x) => x.id === row.id)?.position} in the race · ${row.score} pts`))
+    el("div", { class: "readout-links", id: "readoutLinks" }, result.classification.map((row) => {
+      const g = s.race.grid.find((x) => x.id === row.id)
+      return el("a", { class: "readout-link", href: `/race.html?team=${encodeURIComponent(row.id)}`, target: "_blank", style: `--c:${g.color}` }, el("b", {}, `${row.position}. ${g.name}`), el("span", { class: "small muted" }, `${raceTime(row.time)} · started P${row.grid} · ${row.driver ? "driven" : "autopilot"}`))
     })))
 }
 
@@ -282,11 +308,10 @@ function renderControl(force) {
     screen = "control"
     replaceKeepingScroll(app, el("div", { class: "host-grid", id: "hostControls" }, CONTROL_SLOTS.map((id) => el("div", { id, class: "slot" }))))
   }
-  const has = s.teams.length > 0
   const teamNames = s.teams.map((t) => [t.id, t.name, t.color])
   slot("toolbarSlot", [s.teams.length], toolbar)
   slot("timerSlot", [phaseOf(s)], renderTimer)
-  slot("raceSlot", [phaseOf(s), s.race?.seed, has, s.race ? teamNames : null], renderRace)
+  slot("raceSlot", [phaseOf(s), s.race?.startsAt, s.race ? null : standings(s).map((row) => [row.team.id, row.team.name, row.position, row.seconds, row.done, Boolean(row.team.entered), Boolean(s.seats?.[row.team.id]), Object.values(row.tables).map((t) => t.upgrade?.id)])], renderRace)
   slot("progressSlot", [standings(s).map((row) => [row.team.id, row.team.name, row.position, row.seconds, ...Object.values(row.tables).map(cellKey)]), s.settings.budget, Boolean(s.race)], () => renderProgress(s))
   slot("teamsSlot", [teamNames, Boolean(s.race)], renderTeams)
   slot("budgetSlot", [s.settings.budget, budgetFixed(s)], renderBudget)

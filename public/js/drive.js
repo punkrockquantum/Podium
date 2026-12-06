@@ -245,7 +245,8 @@ function draw(now) {
   g.fillRect(0, 0, w, h)
   if (!me) return { cars, cue: null, me: null }
   const at = pointAt(me.d)
-  const zoom = (Math.max(w, h) / 300) * (w > h ? 1.25 : 1)
+  /* Closer in when slow, further out at speed: the faster the car, the more road ahead. */
+  const zoom = (Math.max(w, h) / 190) * (w > h ? 1.2 : 1) * (1 - 0.3 * Math.min(1, me.v / 88))
   /* The car sits low on the screen pointing up: the road ahead fills the view. */
   g.translate(w / 2, h * 0.72)
   g.rotate(-at.heading - Math.PI / 2)
@@ -293,20 +294,25 @@ function draw(now) {
   g.restore()
   for (const c of cars) {
     const p = pointAt(c.d)
-    const lane = c.me ? 0 : ((c.g.slot || 1) % 2 ? -1 : 1) * 2.6
+    const lane = ((c.g.slot || 1) % 2 ? -1 : 1) * 2.8
     g.save()
     g.translate(p.x * TRACK.scale, p.y * TRACK.scale)
     g.rotate(p.heading)
+    /* Drawn larger than life, so a thumb-sized car is easy to follow on a phone. */
+    g.translate(0, lane)
+    g.scale(1.7, 1.7)
+    g.fillStyle = "#111"
+    g.fillRect(-2.0, -1.75, 1.3, 3.5)
+    g.fillRect(0.9, -1.75, 1.3, 3.5)
     g.fillStyle = c.g.color
     g.strokeStyle = c.me ? "#fff" : "#000"
-    g.lineWidth = c.me ? 0.7 : 0.4
+    g.lineWidth = c.me ? 0.5 : 0.3
     g.beginPath()
-    g.roundRect(-2.6, lane - 1.3, 5.2, 2.6, 0.9)
+    g.roundRect(-2.6, -1.1, 5.4, 2.2, 0.9)
     g.fill()
     g.stroke()
-    g.fillStyle = "#111"
-    g.fillRect(-1.9, lane - 1.7, 1.2, 3.4)
-    g.fillRect(1.0, lane - 1.7, 1.2, 3.4)
+    g.fillStyle = "rgba(0,0,0,0.55)"
+    g.fillRect(0.2, -0.6, 1.2, 1.2)
     g.restore()
   }
   /* The corner map: the whole circuit with every car on it. */
@@ -357,7 +363,7 @@ function showHud(frame, t) {
     setText(hud.cueSub, "Too fast for the corner")
     hud.cueBar.style.width = "0%"
   } else if (active && cue) {
-    setText(hud.cueWord, cue.lift ? "LIFT" : "Brake soon")
+    setText(hud.cueWord, cue.lift ? "LIFT" : "Lift soon")
     setText(hud.cueSub, `Corner at ${Math.round(cue.target * KMH)} km/h`)
     hud.cueBar.style.width = `${Math.round(Math.min(1, cue.inS / setup.cueLeadS) * 100)}%`
   }

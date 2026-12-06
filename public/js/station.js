@@ -10,7 +10,9 @@ import { sceneThumb } from "/js/scene.js"
 import { briefView } from "/js/briefview.js"
 import { lockedDials, tableResult, standings, betterSetup, millions } from "/js/model.js"
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
-import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
+import { carFor } from "/js/car.js"
+import { carBars } from "/js/carview.js"
+import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
 
 installErrorLogging("table")
 
@@ -121,11 +123,13 @@ function start() {
   const chosenDials = (team) => [...new Set([...lockedDials(team, open), ...Object.keys(pending)])]
   const money = (v) => (v >= 1e6 ? millions(v) : `$${Math.round(v / 1e3)}k`)
 
-  /** Why dials are closed for everyone right now, or null. Play is open, timed or not, until time is up or the race runs. */
+  /** Why dials are closed right now, or null. Play is open, timed or not, until time is up, the race starts, or this team enters it. */
   function phaseReason() {
     const phase = phaseOf(state)
     if (phase === "ended") return ["Time is up: every table is locked. A table that is not finished stays on the standard setup.", "bad"]
-    if (phase === "race" || phase === "readout") return ["The race has run: the tables are locked.", "bad"]
+    if (phase === "race") return ["The race has started: the tables are locked.", "bad"]
+    if (phase === "finish" || phase === "readout") return ["The race has run: the tables are locked.", "bad"]
+    if (state.teams.find((t) => t.id === teamId)?.entered) return ["Your car is on the grid: the tables are locked for your team. Tables you did not finish stay on the standard setup.", "info"]
     return null
   }
 
@@ -281,7 +285,44 @@ function start() {
   }
 
   function renderHub() {
-    return [el("div", { id: "bannerSlot" }), el("section", { class: "panel hub", id: "hub" }, el("div", { id: "hubHead" }), el("div", { id: "hubNext" }), el("div", { class: "hub-tiles", id: "hubTiles" }))]
+    return [el("div", { id: "bannerSlot" }), el("section", { class: "panel hub", id: "hub" }, el("div", { id: "hubHead" }), el("div", { id: "hubNext" }), el("div", { id: "hubRace" }), el("div", { class: "hub-tiles", id: "hubTiles" }))]
+  }
+
+  /** Enter the race: one confirmation, then the car is locked. The team decides when it has done as many tables as it can. */
+  async function enterRace() {
+    const team = currentTeam()
+    if (!team) return
+    if (!(await confirmDialog("Enter the race? This locks your car. Tables you have not finished stay on the standard setup.", WORDS.enterRace))) return
+    try {
+      const res = await post(`/api/teams/${team.id}/enter`, {}, false)
+      if (res?.team) Object.assign(team, res.team)
+      watcher.refresh()
+      render()
+    } catch (err) {
+      toast(err.message)
+    }
+  }
+
+  const driveLink = (team, label, id = "driveBtn") => el("a", { class: "btn primary big-btn link-btn", id, href: `/drive.html?team=${encodeURIComponent(team.id)}` }, label)
+
+  /** The race on the hub: the car the tables have built so far, Enter the race, then On the grid and Drive. */
+  function hubRace(team, s) {
+    const car = carFor(team, budget(), state.settings.stations)
+    const seat = Boolean(state.seats?.[team.id])
+    if (state.race?.result) return null
+    if (state.race) return el("div", { class: "hub-race entered", id: "hubRaceOn" }, el("span", { class: "grid-badge" }, "The race is on"), driveLink(team, seat ? "Watch or drive your car" : "Watch your car"))
+    if (team.entered) return el("div", { class: "hub-race entered", id: "onGrid" },
+      el("span", { class: "grid-badge", id: "gridBadge" }, WORDS.onGrid),
+      el("p", {}, seat ? "Your car has a driver. The host starts the race when the room is ready." : "One of you drives: tap Drive here, or use a phone. With no driver, the autopilot races your car."),
+      carBars(car),
+      el("div", { class: "actions" }, driveLink(team, WORDS.drive)),
+      el("p", { class: "drive-address", id: "driveAddress" }, "On a phone: open ", el("b", {}, `${location.host}/drive.html`), " and tap your team."))
+    if (!s.done) return null
+    return el("div", { class: "hub-race", id: "enterRace" },
+      el("h3", {}, "Your car so far"),
+      carBars(car),
+      el("p", { class: "muted" }, "Done as many tables as you can? Entering locks your car. Tables you have not finished stay on the standard setup."),
+      el("button", { class: "btn go big-btn", id: "enterRaceBtn", onclick: enterRace }, WORDS.enterRace))
   }
 
   function patchHub(team) {
@@ -296,12 +337,15 @@ function start() {
         el("div", { class: "hub-stat" }, el("b", { id: "hubPosition" }, `P${s.position}`), el("span", {}, `of ${s.of} team${s.of === 1 ? "" : "s"}`)),
         el("div", { class: "hub-stat" }, el("b", { id: "hubDone" }, `${s.done} of ${tables.length}`), el("span", {}, "tables done")))))
     const next = phaseReason() ? null : nextTable(s)
-    patchSlot(document.getElementById("hubNext"), JSON.stringify([next?.station, next?.locked, raced, Boolean(phaseReason()), s.done]), () => {
-      if (raced) return el("a", { class: "btn primary big-btn link-btn", id: "readoutLink", href: `/race.html?team=${encodeURIComponent(team.id)}` }, "Open your readout")
-      if (!next) return el("p", { class: "hub-all-done", id: "hubAllDone" }, phaseReason() ? "The tables are closed. Watch the projector for the race." : "All tables done. Watch the projector: the host runs the race when the room is ready.")
+    const finished = Boolean(state.race?.result)
+    patchSlot(document.getElementById("hubNext"), JSON.stringify([next?.station, next?.locked, raced, finished, Boolean(phaseReason()), Boolean(team.entered), s.done]), () => {
+      if (finished) return el("a", { class: "btn primary big-btn link-btn", id: "readoutLink", href: `/race.html?team=${encodeURIComponent(team.id)}` }, "Open your readout")
+      if (raced || team.entered) return null
+      if (!next) return el("p", { class: "hub-all-done", id: "hubAllDone" }, phaseReason() ? "The tables are closed. The race is next." : "All four tables done. Enter the race below.")
       const st = C.byId(C.STATIONS, next.station)
       return el("button", { class: "btn primary big-btn", id: "hubNextBtn", "data-station": st.id, onclick: () => show(st.id) }, next.locked ? `Carry on at ${st.name} (${next.locked} of ${next.of} locked)` : `${s.done ? "Next" : "Start"}: ${st.name}`)
     })
+    patchSlot(document.getElementById("hubRace"), JSON.stringify([tables.map(tileKey), Boolean(team.entered), Boolean(state.seats?.[team.id]), raced, finished, s.done]), () => hubRace(team, s))
     patchSlot(document.getElementById("hubTiles"), JSON.stringify(tables.map(tileKey)), () => tables.map((t) => {
       const st = C.byId(C.STATIONS, t.station)
       return el("button", { class: `hub-tile${t.finished ? " done" : ""}`, "data-station": st.id, style: `--c:${st.color}`, onclick: () => show(st.id) },
@@ -451,7 +495,7 @@ function start() {
    * the page. The timer starting, pausing or being reset is not structure: only play closing is.
    */
   function shapeOf(team, station, finished) {
-    return JSON.stringify([state.id, team.id, station?.id || "hub", finished, Boolean(phaseReason()), budget()])
+    return JSON.stringify([state.id, team.id, station?.id || "hub", finished, phaseReason()?.[0] || "", budget()])
   }
 
   function render(force) {
