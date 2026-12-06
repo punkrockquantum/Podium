@@ -17,7 +17,7 @@ import { createApp, DEFAULT_PINS, bindAddress, hostFromEnv, proxyTrust, clientAd
 const root = new URL("../", import.meta.url)
 const read = (path) => readFileSync(new URL(path, root), "utf8")
 const PINS = { HOST_PIN: "host-cloud", LEADER_PIN: "sa-cloud", RACE_PIN: "race-cloud" }
-const HOSTING_FILES = ["Dockerfile", ".dockerignore", "render.yaml", "fly.toml", "deploy/docker-entrypoint.sh", "HOSTING.md"]
+const HOSTING_FILES = ["Dockerfile", ".dockerignore", "render.yaml", "fly.toml", "deploy/docker-entrypoint.sh", "HOSTING.md", "wrangler.jsonc", "cloud/worker.mjs", "cloud/game.mjs", "cloud/adapter.mjs", "cloud/store.mjs", "cloud/deploy.sh", "cloud/check.mjs"]
 const RETIRED_BRAND = new RegExp(["F", "L", "U", "X"].join(""), "i")
 
 /** A request as the server sees it: the socket's address and the headers. */
@@ -228,11 +228,15 @@ test("the container and provider files exist, probe /api/health, run one instanc
   assert.ok(!/HOST_PIN\s*=\s*"/.test(fly), "PINs are Fly secrets, not in the file")
 })
 
-test("HOSTING.md covers the setup and the README links to it", () => {
+test("HOSTING.md covers the setup, Cloudflare first, and the README links to it", () => {
   const hosting = read("HOSTING.md")
   for (const w of ["the host PIN", "HOST_PIN", "LEADER_PIN", "RACE_PIN", "TRUST_PROXY", "DATA_DIR", "render.yaml", "fly.toml", "Dockerfile", "Blueprint", "Manual Deploy", "onrender.com",
-    "static", "one instance", "Restart the experience", "tunnel", "TokenQuest", "check the provider's current pricing"]) assert.ok(hosting.includes(w), `HOSTING.md lacks "${w}"`)
+    "static", "one instance", "Restart the experience", "tunnel", "TokenQuest", "check the provider's current pricing",
+    "Cloudflare", "Durable Object", "workers.dev", "Edit Cloudflare Workers", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "Secrets and variables", "Run workflow", "Deploy to Cloudflare",
+    "npx wrangler login", "npm run deploy:cloud", "npm run dev:cloud", "wrangler secret put HOST_PIN", "wrangler delete", "100,000", "midnight UTC", "Reconnecting", "Workers Paid", "not deployed", "/api/health"]) assert.ok(hosting.includes(w), `HOSTING.md lacks "${w}"`)
+  assert.ok(hosting.indexOf("## 2. Go live from any browser") < hosting.indexOf("## 3. Or go live from the laptop") && hosting.indexOf("## 3. Or go live from the laptop") < hosting.indexOf("## 13. The container alternative (not deployed)"), "Cloudflare first, from a browser, then the laptop; the containers last")
+  assert.ok(!/pushing to .main. is safe|TLS verification off/i.test(hosting))
   const readme = read("README.md")
   assert.ok(readme.includes("(HOSTING.md)"), "the README links to HOSTING.md")
-  for (const w of ["TRUST_PROXY", "Cloud hosting"]) assert.ok(readme.includes(w), `README lacks "${w}"`)
+  for (const w of ["TRUST_PROXY", "Cloud hosting", "Cloudflare", "npm run deploy:cloud", "Deploy to Cloudflare", "workers.dev"]) assert.ok(readme.includes(w), `README lacks "${w}"`)
 })
