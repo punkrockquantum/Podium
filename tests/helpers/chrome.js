@@ -76,8 +76,8 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
     listeners.set(key, [...(listeners.get(key) || []), fn])
   }
 
-  /** Open a page (a new tab) and return a driver for it. */
-  async function page() {
+  /** Open a page (a new tab) and return a driver for it. `size` overrides the viewport for this page (a phone next to an iPad). */
+  async function page(size = {}) {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" })
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true })
     const errors = []
@@ -87,7 +87,7 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
     await send("Runtime.enable", {}, sessionId)
     await send("Page.enable", {}, sessionId)
     await send("Log.enable", {}, sessionId)
-    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId)
+    await send("Emulation.setDeviceMetricsOverride", { width: size.width || width, height: size.height || height, deviceScaleFactor: 1, mobile: false }, sessionId)
     const evaluate = async (expression) => {
       const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)
       if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text)

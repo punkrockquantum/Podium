@@ -296,7 +296,7 @@ function startRace() {
   const progressBar = el("i", {})
   app.replaceChildren(el("div", { class: "race-wrap" },
     el("div", {}, el("div", { class: "panel track-panel", id: "trackPanel" }, svg, el("div", { class: "race-progress" }, progressBar)), el("div", { class: "panel", style: "margin-top:12px" }, el("h3", { style: "margin-bottom:6px" }, "Race control"), ticker)),
-    el("div", {}, el("div", { class: "panel" }, el("h3", { style: "margin-bottom:8px" }, "Timing"), tower), el("div", { class: "row", style: "margin-top:10px" }, button("Skip to the podium", () => finish())))))
+    el("div", {}, el("div", { class: "panel" }, el("h3", { style: "margin-bottom:8px" }, "Timing"), tower), el("div", { class: "row", style: "margin-top:10px" }, el("button", { class: "btn", id: "skipRace", onclick: () => finish() }, "Skip to the podium")))))
   sub.dataset.phase = "race"
   sub.textContent = `Lights out at the ${C.FINALE.race}!`
   const raceEnd = Math.max(...rows.map((r) => r.total))
