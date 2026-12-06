@@ -950,3 +950,35 @@ dl.brief-words { font-size: 15px; }
 .learned-room { font-size: 20px; font-weight: 800; color: #86efac; }
 @media (max-width: 760px) { .learned-grid { grid-template-columns: 1fr; } }
 .thumb.standard { opacity: 0.75; border-top-color: #6b7280; }
+
+/* ----------------------------------------------------------- small screens: a phone as the SA's view or the team hub */
+.station-head .spacer { display: none }
+.upgrade-btn { white-space: nowrap; }
+.projector:has(#lapLadder) { grid-template-columns: minmax(300px, 0.6fr) minmax(0, 2.4fr); }
+@media (max-width: 640px) {
+  .topbar { gap: 8px; padding: 8px 10px; }
+  .brand { font-size: 15px; }
+  .station-head { min-height: 60px; }
+  .station-head .brand, .station-title span { display: none; }
+  .station-title h1 { font-size: 17px; }
+  .tools { gap: 4px; }
+  .tools .btn, .topbar > a.btn { min-height: 40px; padding: 0 8px; font-size: 12px; }
+  .timer { min-width: 72px; font-size: 20px; padding: 2px 8px; }
+  .timer.idle { font-size: 12px; line-height: 2.4; }
+  .round-tag { font-size: 11px; }
+  .workspace-single, .workspace-single.wide { padding: 12px 10px 100px; }
+  .mission-problem { font-size: 20px; }
+  .mission-line { font-size: 17px; }
+  .scene-outcome { min-width: 0; }
+  .sec-num { font-size: 32px; }
+  .scene-stage svg { height: 150px; }
+  .scene.compact { grid-template-columns: 96px minmax(0, 1fr); }
+  .scene.compact .scene-stage svg { height: 44px; }
+  .scene.compact .problem-tag { display: none; }
+  .scene.compact .sec-num { font-size: 22px; }
+  .scene.compact .sec-cap { font-size: 10px; }
+  .board { padding: 8px; }
+  .fit-box { grid-template-columns: 84px 1fr; }
+  .gauge-name { font-size: 12px; }
+  .host-grid { grid-template-columns: 1fr; padding: 10px 10px 80px; }
+}

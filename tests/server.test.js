@@ -1,12 +1,12 @@
 import { test, before, after } from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
-import { mkdtemp, rm, writeFile, readdir } from "node:fs/promises"
+import { mkdtemp, rm, writeFile, readFile, readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createApp, DEFAULT_PINS, PIN_NAMES, resolvePins, pinSummary } from "../server.mjs"
-import { TEAM_COLORS, TEAM_NAME_MAX, tablePoints, decisionsFor } from "../public/js/catalog.js"
-import { boardFor } from "../public/js/model.js"
+import { createApp, migrateState, RACE_FORMAT, DEFAULT_PINS, PIN_NAMES, resolvePins, pinSummary } from "../server.mjs"
+import { TEAM_COLORS, TEAM_NAME_MAX, RECENT_MAX, UPGRADES, STATIONS, tablePoints, upgradeSeconds } from "../public/js/catalog.js"
+import { boardFor, teamSeconds, standings } from "../public/js/model.js"
 import { tableStory } from "../public/js/report.js"
 import { phaseOf } from "../public/js/session.js"
 import { pick } from "./routes.js"
@@ -59,19 +59,20 @@ async function newGame(...names) {
   }
   return teams
 }
-const readBrief = (teamId, station) => call(`/api/teams/${teamId}/brief`, { station })
 const tap = (teamId, station, choices) => call(`/api/teams/${teamId}/choices`, { station, choices })
-/** Lock all three dials of a table one tap at a time (the reference build); returns the last response. */
-async function lockAll(teamId, station) {
+/** Lock all three dials of a table one tap at a time (the reference build unless `choices` says otherwise); returns the last response. */
+async function lockAll(teamId, station, choices = pick(station)) {
   let last
-  for (const [key, value] of Object.entries(pick(station))) last = await tap(teamId, station, { [key]: value })
+  for (const [key, value] of Object.entries(choices)) last = await tap(teamId, station, { [key]: value })
   return last
 }
+const upgradeAs = (station, teamId, id, pin = PINS.leader, signedInAt = station) => call("/api/architect/upgrade", { station, team: teamId, upgrade: id }, pin, signedInAt)
+const OVER_CAP = { vendor: "dgx", payment: "buy", support: "4h" }
 const teamOf = (json, id) => json.teams.find((t) => t.id === id)
 const stateNow = async () => (await call("/api/state")).json
 const timer = (body) => host("/api/host/timer", body)
 
-test("a fresh game is open at once: with no host action a team adds itself, reads the brief and locks a dial", async () => {
+test("a fresh game is open at once: with no host action a team adds itself and locks a dial, and there is no brief step", async () => {
   const other = await mkdtemp(join(tmpdir(), "podium-fresh-"))
   const fresh = createApp({ dataDir: other, env: ENV })
   const srv = createServer(fresh.handle)
@@ -86,22 +87,19 @@ test("a fresh game is open at once: with no host action a team adds itself, read
     assert.equal(health.phase, "open", "a new game is open, untimed play")
     assert.equal(health.teams, 0)
     const s = fresh.getState()
+    assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "settings", "teamSeq", "teams", "version"], "the state holds no queues, pitches or seats")
     assert.equal(s.clock.status, "open")
     assert.equal(s.clock.endsAt, null, "nothing expires")
     assert.equal(s.settings.budget, "standard", "the budget level is Standard with no action needed")
-    assert.equal(s.brief, undefined, "the host-run brief phase is gone")
     const made = await post("/api/teams", { name: "  Walk Ins  " })
     assert.equal(made.status, 201)
     assert.equal(made.json.team.name, "Walk Ins", "the name is trimmed")
     assert.equal(made.json.team.id, "t1")
     assert.equal(made.json.team.color, TEAM_COLORS[0])
-    for (const key of ["briefRead", "attempts", "previous", "plans", "reviews", "choices"]) assert.deepEqual(made.json.team[key], {}, `a new team has an empty ${key}`)
-    assert.equal((await post("/api/teams/t1/checkin", { station: "network" })).status, 200, "check-in needs no host")
-    const early = await post("/api/teams/t1/choices", { station: "network", choices: { link: "redundant" } })
-    assert.equal(early.status, 409, "the brief gate is the team's own and still server-enforced")
-    assert.match(early.json.error, /Read the brief first/)
-    assert.equal((await post("/api/teams/t1/brief", { station: "network" })).status, 200)
-    assert.equal((await post("/api/teams/t1/choices", { station: "network", choices: { link: "redundant" } })).status, 200, "untimed play accepts choices")
+    assert.deepEqual(Object.keys(made.json.team).sort(), ["choices", "color", "finished", "id", "name", "touched", "upgrades"], "a team is its identity, choices, finished tables and upgrades")
+    for (const key of ["choices", "touched", "finished", "upgrades"]) assert.deepEqual(made.json.team[key], {}, `a new team has an empty ${key}`)
+    const first = await post("/api/teams/t1/choices", { station: "network", choices: { link: "redundant" } })
+    assert.equal(first.status, 200, "the first tap is accepted at once: no brief to read, no gate")
     assert.equal(fresh.getState().teams[0].choices.link, "redundant")
   } finally {
     fresh.close()
@@ -167,27 +165,23 @@ test("team creation is capped per address, and a restart clears the count", asyn
   assert.equal((await addTeam("After restart", ip)).status, 201)
 })
 
-test("host team controls: rename (validated like a new name) and remove (queue, seat and live pitch cleared)", async () => {
+test("host team controls: rename (validated like a new name, and the ticker follows) and remove (results and ticker lines go too)", async () => {
   const [a, b] = await newGame("Alhpa", "Beta")
   assert.equal((await host("/api/host/team", { team: a.id, action: "rename", name: "beta" })).status, 409, "a rename cannot take another team's name")
   assert.equal((await host("/api/host/team", { team: a.id, action: "rename", name: " " })).status, 400)
   assert.equal((await host("/api/host/team", { team: "t99", action: "rename", name: "X" })).status, 404)
   assert.equal((await host("/api/host/team", { team: a.id, action: "explode" })).status, 400)
+  await lockAll(a.id, "dc")
+  await lockAll(b.id, "dc")
   const renamed = await host("/api/host/team", { team: a.id, action: "rename", name: "  Alpha " })
   assert.equal(teamOf(renamed.json, a.id).name, "Alpha")
+  assert.ok(renamed.json.recent.some((e) => e.team === a.id && e.text.startsWith("Alpha found ")), "the ticker line follows the new name")
+  assert.ok(!renamed.json.recent.some((e) => e.text.includes("Alhpa")))
   assert.equal((await host("/api/host/team", { team: a.id, action: "rename", name: "ALPHA" })).status, 200, "a team may change the case of its own name")
-  await call(`/api/teams/${b.id}/checkin`, { station: "dc" })
-  await readBrief(b.id, "dc")
-  await lockAll(b.id, "dc")
-  await call(`/api/teams/${b.id}/call`, { station: "dc" })
-  assert.equal((await call("/api/architect/pitch", { station: "dc", action: "start", team: b.id }, PINS.leader, "dc")).status, 200)
   const removed = await host("/api/host/team", { team: b.id, action: "remove" })
   assert.equal(removed.status, 200)
   assert.deepEqual(removed.json.teams.map((t) => t.id), [a.id])
-  assert.deepEqual(removed.json.queues.dc, [])
-  assert.equal(removed.json.tables.dc, undefined)
-  assert.equal(removed.json.pitches.dc, undefined)
-  assert.equal(removed.json.architects.dc.available, true)
+  assert.ok(removed.json.recent.every((e) => e.team === a.id), "a removed team leaves the ticker")
   assert.equal((await tap(b.id, "dc", { location: "colo" })).status, 404, "a removed team is gone")
 })
 
@@ -197,8 +191,7 @@ test("the budget level: Standard by default, the host can change it until the fi
   assert.equal((await call("/api/host/budget", { budget: "tight" })).status, 403)
   assert.equal((await host("/api/host/budget", { budget: "infinite" })).status, 400)
   assert.equal((await host("/api/host/budget", { budget: "generous" })).json.settings.budget, "generous")
-  await readBrief(a.id, "oem")
-  assert.equal((await host("/api/host/budget", { budget: "tight" })).json.settings.budget, "tight", "reading a brief does not fix the budget")
+  assert.equal((await host("/api/host/budget", { budget: "tight" })).json.settings.budget, "tight", "the level can change again before the first lock")
   await tap(a.id, "oem", { vendor: "tier1" })
   const late = await host("/api/host/budget", { budget: "standard" })
   assert.equal(late.status, 409)
@@ -208,7 +201,6 @@ test("the budget level: Standard by default, the host can change it until the fi
 
 test("the timer is optional: start, pause, resume, add and remove minutes, expiry locks the tables, reset reopens untimed play", async () => {
   const [a] = await newGame("Timed")
-  await readBrief(a.id, "network")
   assert.equal(phaseOf(await stateNow()), "open")
   assert.equal((await timer({ action: "pause" })).status, 409, "nothing to pause without a timer")
   assert.equal((await timer({ action: "add", minutes: 5 })).status, 409, "nothing to add to without a timer")
@@ -218,8 +210,8 @@ test("the timer is optional: start, pause, resume, add and remove minutes, expir
   const started = await timer({ action: "start" })
   assert.equal(started.status, 200)
   assert.equal(started.json.clock.status, "running")
-  assert.equal(started.json.clock.totalMs, 35 * 60_000, "35 minutes by default")
-  assert.ok(Math.abs(started.json.clock.endsAt - started.json.now - 35 * 60_000) < 2000)
+  assert.equal(started.json.clock.totalMs, 40 * 60_000, "40 minutes by default")
+  assert.ok(Math.abs(started.json.clock.endsAt - started.json.now - 40 * 60_000) < 2000)
   assert.equal(phaseOf(started.json), "play")
   assert.equal((await call("/api/health")).json.phase, "play")
   assert.equal((await tap(a.id, "network", { link: "redundant" })).status, 200, "timed play accepts choices")
@@ -288,7 +280,6 @@ test("every host and SA route needs its PIN; team routes do not; a PIN never app
     ["/api/host/budget", { budget: "generous" }],
     ["/api/host/team", { team: a.id, action: "rename", name: "Hijacked" }],
     ["/api/host/team", { team: a.id, action: "remove" }],
-    ["/api/host/queue", { station: "network", action: "clear" }],
   ]
   let n = 0
   for (const [path, body] of hostRoutes) {
@@ -298,11 +289,12 @@ test("every host and SA route needs its PIN; team routes do not; a PIN never app
       assert.match(res.json.error, /Host PIN required/)
     }
   }
-  for (const [path, body] of [["/api/architect/availability", { station: "dc", available: true }], ["/api/architect/pitch", { station: "dc", action: "start", team: a.id }], ["/api/architect/decide", { station: "dc", team: a.id, decision: "approve" }]]) {
-    assert.equal((await call(path, body, null, "dc", `192.0.2.${++n}`)).status, 403, `${path} with no PIN`)
-    assert.equal((await call(path, body, PINS.race, "dc", `192.0.2.${++n}`)).status, 403, `${path} with the wrong PIN`)
-    assert.equal((await call(path, body, PINS.leader, "oem", `192.0.2.${++n}`)).status, 403, `${path} from another table's SA`)
-  }
+  await lockAll(a.id, "dc")
+  const upgradeBody = { station: "dc", team: a.id, upgrade: UPGRADES.dc[0].id }
+  assert.equal((await call("/api/architect/upgrade", upgradeBody, null, "dc", `192.0.2.${++n}`)).status, 403, "an upgrade with no PIN")
+  assert.equal((await call("/api/architect/upgrade", upgradeBody, PINS.race, "dc", `192.0.2.${++n}`)).status, 403, "an upgrade with the wrong PIN")
+  assert.equal((await call("/api/architect/upgrade", upgradeBody, PINS.leader, "oem", `192.0.2.${++n}`)).status, 403, "an upgrade from another table's SA")
+  assert.equal((await call("/api/architect/upgrade", upgradeBody, PINS.leader, null, `192.0.2.${++n}`)).status, 403, "an upgrade from an SA signed in at no table")
   assert.equal((await call("/api/race/run", { password: PINS.host }, null, null, `192.0.2.${++n}`)).status, 403, "the projector needs the race password")
   assert.equal((await call("/api/race/run", {}, null, null, `192.0.2.${++n}`)).status, 403)
   const after = await stateNow()
@@ -311,47 +303,28 @@ test("every host and SA route needs its PIN; team routes do not; a PIN never app
   assert.equal(after.settings.budget, "standard")
   assert.equal(after.race, null)
 
+  assert.deepEqual(teamOf(after, a.id).upgrades, {}, "no upgrade was added")
+
   /* Team actions carry no PIN at all. */
-  assert.equal((await call(`/api/teams/${a.id}/checkin`, { station: "dc" })).status, 200)
-  assert.equal((await readBrief(a.id, "dc")).status, 200)
-  assert.equal((await lockAll(a.id, "dc")).status, 200)
-  assert.equal((await call(`/api/teams/${a.id}/call`, { station: "dc" })).status, 200)
-  assert.equal((await call(`/api/teams/${a.id}/presence`, { station: "dc", step: "pitch" })).status, 200)
+  assert.equal((await lockAll(a.id, "oem")).status, 200)
 
   /* No response carries a PIN: the state, health, a good login, a bad login. */
   const login = await call("/api/login", { pin: PINS.host })
   const bad = await call("/api/login", { pin: "nope" }, null, null, `192.0.2.${++n}`)
-  for (const res of [await call("/api/state"), await call("/api/health"), await call("/api/presence"), login, bad, await host("/api/host/timer", { action: "reset" })]) {
+  for (const res of [await call("/api/state"), await call("/api/health"), login, bad, await host("/api/host/timer", { action: "reset" })]) {
     for (const pin of [...Object.values(PINS), ...Object.values(DEFAULT_PINS)]) assert.ok(!res.text.includes(pin), "a response carries a PIN value")
   }
 })
 
-test("the brief gate: the server refuses choices at a table until that team has read that table's brief", async () => {
-  const [a] = await newGame("Gate")
-  const refused = await tap(a.id, "oem", { vendor: "tier1" })
-  assert.equal(refused.status, 409)
-  assert.match(refused.json.error, /Read the brief first/)
-  assert.deepEqual(teamOf(await stateNow(), a.id).choices, {}, "nothing was stored")
-  const read = await readBrief(a.id, "oem")
-  assert.equal(read.status, 200)
-  assert.ok(read.json.team.briefRead.oem > 0)
-  assert.equal(read.json.team.briefRead.dc, undefined, "the flag is per team and per table")
-  assert.equal((await tap(a.id, "oem", { vendor: "tier1" })).status, 200, "the same tap is accepted once the brief is read")
-  assert.equal((await tap(a.id, "dc", { location: "colo" })).status, 409, "another table still needs its own brief")
-  assert.equal((await readBrief(a.id, "nope")).status, 400)
-})
-
-test("one-shot choices: the first tap locks a dial, the server refuses any change, three locks make the plan", async () => {
+test("one-shot choices: no brief step, the first tap locks a dial, the third lock finishes and scores the table, and a finished table refuses every change", async () => {
   const [a] = await newGame("Alpha", "Beta")
-  await readBrief(a.id, "network")
   const first = await tap(a.id, "network", { link: "redundant" })
-  assert.equal(first.status, 200)
+  assert.equal(first.status, 200, "accepted with no brief read: that step is gone")
   assert.deepEqual(first.json.locked, ["link"])
-  assert.equal(first.json.plan, null)
-  assert.equal(first.json.attempts, 0)
+  assert.equal(first.json.finished, null)
   const again = await tap(a.id, "network", { link: "single" })
   assert.equal(again.status, 409, "a locked dial cannot change")
-  assert.match(again.json.error, /locked/i)
+  assert.match(again.json.error, /That choice is locked/)
   assert.equal(teamOf(await stateNow(), a.id).choices.link, "redundant", "the first pick stands")
   const same = await tap(a.id, "network", { link: "redundant" })
   assert.equal(same.status, 409, "even tapping the same setting again is refused: one tap decides it")
@@ -362,100 +335,154 @@ test("one-shot choices: the first tap locks a dial, the server refuses any chang
   const bad = await tap(a.id, "network", { link: "bogus", size: "medium" })
   assert.equal(bad.status, 409, "a batch where nothing is accepted answers 409")
   assert.match(bad.json.error, /not a setting on this table|locked/)
+  for (const junk of [null, "x", 7, ["link"]]) assert.equal((await call(`/api/teams/${a.id}/choices`, { station: "network", choices: junk })).status, 200, "choices that are not an object change nothing")
+  const two = await stateNow()
+  assert.deepEqual(teamOf(two, a.id).finished, {}, "two locks do not finish a table")
+  assert.equal(teamSeconds(teamOf(two, a.id)), 0, "and score nothing")
+  assert.deepEqual(two.recent, [])
+
   const third = await tap(a.id, "network", { garage: pick("network").garage })
   assert.equal(third.status, 200)
   assert.equal(third.json.locked.length, 3)
-  assert.ok(third.json.plan, "the third lock builds the plan at once")
-  assert.equal(third.json.attempts, 1)
-  assert.equal(third.json.plan.decisions.length, 3)
-  assert.equal(third.json.plan.inZone, true)
-  assert.equal(third.json.plan.fit, boardFor("network", pick("network")).fit, "the server builds the same board as the iPad")
-  assert.equal(third.json.plan.board.targets.length, 3)
+  const board = boardFor("network", pick("network"))
+  assert.deepEqual({ ...third.json.finished, at: 0 }, { at: 0, fit: board.fit, seconds: board.seconds, status: "zone", inZone: true }, "the third lock finishes the table with the board the iPad shows")
+  assert.ok(third.json.finished.at > 0)
+  const s = await stateNow()
+  const team = teamOf(s, a.id)
+  assert.deepEqual(team.finished.network, third.json.finished)
+  assert.equal(teamSeconds(team), board.seconds, "the table scores the moment it is finished: nobody approves it")
+  const row = standings(s).find((r) => r.team.id === a.id)
+  assert.deepEqual([row.position, row.done, row.points], [1, 1, tablePoints(board.fit)])
+  assert.deepEqual({ ...s.recent[0], at: 0 }, { at: 0, team: a.id, station: "network", kind: "found", text: `Alpha found ${board.seconds.toFixed(2)} s at Connectivity` }, "the ticker records it")
+
   const frozen = await tap(a.id, "network", { link: "single" })
   assert.equal(frozen.status, 409)
-  assert.match(frozen.json.error, /All three choices are locked: call the Solutions Architect/)
-  assert.equal((await tap(a.id, "network", { path: "public" })).status, 409, "nothing on a locked table changes")
+  assert.match(frozen.json.error, /This table is finished: its three choices are final/)
+  assert.equal((await tap(a.id, "network", { path: "public" })).status, 409, "nothing on a finished table changes")
+  assert.deepEqual(teamOf(await stateNow(), a.id).choices, pick("network"))
+  assert.equal((await tap(a.id, "dc", { location: "colo" })).status, 200, "another table opens with its first tap")
 })
 
-test("pitch, rejection and approval: a rejection reopens only that team at that table and counts attempts; the race runs at any time", async () => {
-  const [a, b] = await newGame("Alpha", "Beta")
-  for (const t of [a, b]) for (const station of ["network", "oem"]) await readBrief(t.id, station)
-  assert.equal((await call(`/api/teams/${a.id}/call`, { station: "network" })).status, 409, "lock all three before calling the SA")
-  await lockAll(a.id, "network")
-  await lockAll(a.id, "oem")
-  await lockAll(b.id, "network")
-  assert.equal((await call(`/api/teams/${a.id}/call`, { station: "network" })).json.position, 1)
-  assert.equal((await call(`/api/teams/${b.id}/call`, { station: "network" })).json.position, 2)
+test("scoring: seconds add up over finished tables, an unfinished table is the standard setup, and a breach finds nothing", async () => {
+  const [zone, over, part] = await newGame("Zone", "Over", "Part")
+  await lockAll(zone.id, "oem")
+  await lockAll(zone.id, "dc")
+  await lockAll(over.id, "oem", OVER_CAP)
+  await tap(part.id, "oem", { vendor: "tier1" })
+  await tap(part.id, "oem", { payment: "lease" })
+  const s = await stateNow()
+  const rows = Object.fromEntries(standings(s).map((r) => [r.team.name, r]))
+  const oem = boardFor("oem", pick("oem"))
+  const dc = boardFor("dc", pick("dc"))
+  assert.equal(rows.Zone.seconds, Math.round((oem.seconds + dc.seconds) * 100) / 100)
+  assert.deepEqual([rows.Zone.position, rows.Zone.done, rows.Zone.points], [1, 2, tablePoints(oem.fit) + tablePoints(dc.fit)])
+  assert.equal(tablePoints(100), 28, "about a quarter of FIT a table: four tables give about 100")
+  assert.equal(tablePoints(80), 22)
+  const overDone = teamOf(s, over.id).finished.oem
+  assert.equal(overDone.status, "over")
+  assert.equal(overDone.inZone, false)
+  assert.ok(overDone.fit <= 40)
+  assert.equal(rows.Over.seconds, 0, "over a cap is not allowed: it finds nothing")
+  assert.equal(rows.Over.done, 1, "but the table is finished and cannot be played again")
+  assert.ok(rows.Zone.tables.oem.points >= rows.Over.points * 2, `in zone ${rows.Zone.tables.oem.points} vs over the cap ${rows.Over.points}`)
+  assert.deepEqual([rows.Part.seconds, rows.Part.done, rows.Part.points], [0, 0, 0], "two of three locks: still the standard setup")
+  assert.deepEqual(teamOf(s, part.id).finished, {})
+  assert.ok(s.recent.some((e) => e.kind === "blocked" && e.text === "Over: not allowed at OEMs, over the CapEx cap"), JSON.stringify(s.recent.map((e) => e.text)))
+  assert.equal(tableStory(teamOf(s, zone.id), "oem").text, "Finished in the zone.")
+  assert.match(tableStory(teamOf(s, over.id), "oem").text, /^Finished, but not allowed: over the capex cap\.$/)
+  assert.match(tableStory(teamOf(s, part.id), "oem").text, /^Only 2 of 3 choices were locked, so this table stayed on the standard setup\.$/)
+  assert.match(tableStory(teamOf(s, part.id), "dc").text, /^Not played/)
+})
 
-  assert.equal((await stateNow()).architects.network, undefined, "no SA has signed in yet")
-  const login = await call("/api/login", { pin: PINS.leader, station: "network" })
-  assert.deepEqual(login.json, { role: "architect", station: "network" })
-  assert.equal((await stateNow()).architects.network.available, true, "signing in makes the SA Available: no toggle needed")
-  assert.equal((await call("/api/login", { pin: PINS.leader })).status, 400, "a Solutions Architect must pick a table")
-  const arch = (path, body, station = "network") => call(path, { station: "network", ...body }, PINS.leader, station)
-  assert.equal((await arch("/api/architect/availability", { available: true }, "dc")).status, 403, "an SA only acts for their own table")
-  assert.equal((await call("/api/architect/availability", { station: "network", available: true }, "nope", "network")).status, 403)
-  assert.equal((await arch("/api/architect/availability", { available: false })).status, 200, "the toggle still exists")
-  const pitch = await arch("/api/architect/pitch", { action: "start", team: a.id, by: "Sam" })
-  assert.equal(pitch.status, 200, "Available is not a prerequisite for starting a pitch")
-  assert.equal(pitch.json.pitches.network.endsAt - pitch.json.pitches.network.startedAt, 30_000)
-  assert.equal(pitch.json.pitches.network.attempt, 1)
-  assert.equal(pitch.json.architects.network.available, false, "busy while pitching")
-  assert.equal((await arch("/api/architect/decide", { team: a.id, decision: "sendBack" })).status, 400, "the old verb is gone: approve or reject")
-
-  const rejected = await arch("/api/architect/decide", { team: a.id, decision: "reject", reason: "Explain the fail-over" })
-  assert.equal(rejected.status, 200)
-  const ta = teamOf(rejected.json, a.id)
-  assert.equal(ta.reviews.network.status, "rejected")
-  assert.equal(ta.reviews.network.reason, "Explain the fail-over")
-  assert.equal(ta.reviews.network.attempt, 1)
-  assert.equal(ta.plans.network, undefined, "the rejected plan is gone")
-  assert.deepEqual(ta.previous.network, pick("network"), "last time's picks are kept as ghosts")
-  for (const d of decisionsFor("network")) assert.equal(ta.choices[d.id], undefined, `${d.id} is open again`)
-  assert.ok(ta.plans.oem, "the same team's other table is untouched")
-  for (const d of decisionsFor("oem")) assert.equal(ta.choices[d.id], pick("oem")[d.id])
-  assert.ok(teamOf(rejected.json, b.id).plans.network, "the other team at this table is untouched")
-  assert.equal(ta.attempts.network, 1, "the rejected design was attempt 1")
-  assert.deepEqual(rejected.json.queues.network.map((e) => e.team), [b.id], "the rejected team leaves the queue")
-  assert.equal(rejected.json.architects.network.available, true)
-
-  const retap = await tap(a.id, "network", { link: "redundant" })
-  assert.equal(retap.status, 200, "the dials are open again")
-  assert.equal((await tap(a.id, "network", { link: "single" })).status, 409, "and each new tap locks instantly")
-  const relocked = await lockAll(a.id, "network")
-  assert.equal(relocked.json.attempts, 2, "three new locks make attempt 2")
-  assert.ok(relocked.json.plan)
-  assert.equal((await call(`/api/teams/${a.id}/call`, { station: "network" })).json.position, 2)
-  const pitch2 = await arch("/api/architect/pitch", { action: "start", team: a.id })
-  assert.equal(pitch2.json.pitches.network.attempt, 2)
-  const ok = await arch("/api/architect/decide", { team: a.id, decision: "approve" })
-  const approved = teamOf(ok.json, a.id)
-  assert.equal(approved.reviews.network.status, "approved")
-  assert.equal(approved.reviews.network.attempt, 2)
-  assert.equal(approved.pitch.network, tablePoints(approved.plans.network.fit, true), "approval scores the locked board's FIT")
-  assert.equal(approved.reviews.network.fit, approved.plans.network.fit)
-  assert.equal(ok.json.architects.network.available, true)
-  assert.match(tableStory(approved, "network").text, /Approved on the second attempt/)
-  const after = await tap(a.id, "network", { link: "single" })
-  assert.equal(after.status, 409)
-  assert.match(after.json.error, /approved/)
-  assert.equal((await call(`/api/teams/${a.id}/call`, { station: "network" })).status, 409, "no second pitch once approved")
-
-  await readBrief(a.id, "dc")
+test("the Solutions Architect's upgrade: the table must be finished and in the zone, once only, worth 1–2%, and it shows in the seconds, the state and the ticker", async () => {
+  for (const station of STATIONS) {
+    const list = UPGRADES[station.id]
+    assert.ok(list.length >= 2 && list.length <= 3, `${station.id}: two or three upgrades`)
+    assert.equal(new Set(list.map((u) => u.id)).size, list.length)
+    assert.ok(new Set(list.map((u) => u.gain)).size > 1, `${station.id}: the gains vary`)
+    for (const u of list) {
+      assert.ok(u.gain >= 1 && u.gain <= 2, `${u.id}: a gain of 1–2% (${u.gain})`)
+      assert.ok(u.name.length > 5 && u.text.length > 20 && u.text.split(/\s+/).length <= 18, `${u.id}: a name and one plain sentence`)
+      assert.ok(upgradeSeconds(u.gain) >= 0.02 && upgradeSeconds(u.gain) <= 0.04, `${u.id}: worth 0.02–0.04 s`)
+    }
+  }
+  const [a, b, c] = await newGame("Argued", "OverCap", "Partway")
   await lockAll(a.id, "dc")
+  await lockAll(b.id, "oem", OVER_CAP)
+  await tap(c.id, "dc", { location: "colo" })
+  await lockAll(c.id, "network", { link: "redundant", path: "public", garage: "umbilical" })
+  const u = UPGRADES.dc[1]
+
+  const early = await upgradeAs("dc", c.id, u.id)
+  assert.equal(early.status, 409)
+  assert.match(early.json.error, /has not finished this table/)
+  const breach = await upgradeAs("oem", b.id, UPGRADES.oem[0].id)
+  assert.equal(breach.status, 409)
+  assert.match(breach.json.error, /not in the zone \(over the CapEx cap\)/)
+  const off = await upgradeAs("network", c.id, UPGRADES.network[0].id)
+  assert.equal(off.status, 409)
+  assert.match(off.json.error, /not in the zone \(off target\)/)
+  assert.equal((await upgradeAs("dc", a.id, "nitro")).status, 400, "an unknown upgrade")
+  assert.equal((await upgradeAs("dc", a.id, UPGRADES.oem[0].id)).status, 400, "another table's upgrade")
+  assert.equal((await upgradeAs("dc", "t99", u.id)).status, 404)
+  assert.equal((await upgradeAs("ai", a.id, u.id)).status, 400, "a retired table")
+  assert.equal((await upgradeAs("dc", a.id, u.id, "wrong")).status, 403)
+  assert.equal((await upgradeAs("dc", a.id, u.id, PINS.leader, "network")).status, 403, "the Connectivity SA cannot upgrade Datacenter & Power")
+  const untouched = await stateNow()
+  assert.ok(untouched.teams.every((t) => Object.keys(t.upgrades).length === 0), "none of that added an upgrade")
+
+  const before = teamSeconds(teamOf(untouched, a.id))
+  const ok = await call("/api/architect/upgrade", { station: "dc", team: a.id, upgrade: u.id, by: "  Sam Carter\u0000 " }, PINS.leader, "dc")
+  assert.equal(ok.status, 200)
+  const team = teamOf(ok.json, a.id)
+  assert.deepEqual({ ...team.upgrades.dc, at: 0 }, { id: u.id, gain: u.gain, at: 0, by: "Sam Carter" })
+  assert.equal(teamSeconds(team), Math.round((before + upgradeSeconds(u.gain)) * 100) / 100, "the upgrade adds its seconds to the table")
+  assert.ok(upgradeSeconds(u.gain) < 0.25 / 5, "and stays far smaller than getting a table right")
+  assert.equal(standings(ok.json).find((r) => r.team.id === a.id).tables.dc.upgrade.name, u.name)
+  assert.deepEqual({ ...ok.json.recent[0], at: 0 }, { at: 0, team: a.id, station: "dc", kind: "upgrade", text: "Argued earned an upgrade at Datacenter & Power" })
+  const twice = await upgradeAs("dc", a.id, UPGRADES.dc[0].id)
+  assert.equal(twice.status, 409, "one upgrade per team per table")
+  assert.match(twice.json.error, /already has its upgrade/)
+  assert.equal(teamOf(await stateNow(), a.id).upgrades.dc.id, u.id)
+
+  /* The host can add one at any table; nobody can once the race has run. */
+  await lockAll(a.id, "network")
+  await lockAll(a.id, "compute")
+  const byHost = await call("/api/architect/upgrade", { station: "network", team: a.id, upgrade: UPGRADES.network[0].id }, PINS.host)
+  assert.equal(byHost.status, 200)
+  assert.equal(teamOf(byHost.json, a.id).upgrades.network.by, "Connectivity Solutions Architect")
+  await host("/api/host/race", { seed: "upgrades" })
+  const late = await upgradeAs("compute", a.id, UPGRADES.compute[0].id)
+  assert.equal(late.status, 409)
+  assert.match(late.json.error, /race has run/)
+  await host("/api/host/unrace", {})
+})
+
+test("the race runs at any time on the finished tables, upgrades included, and clearing it reopens play", async () => {
+  const [a, b] = await newGame("Alpha", "Beta")
+  await lockAll(a.id, "network")
+  await lockAll(a.id, "oem", OVER_CAP)
+  await tap(b.id, "network", { link: "redundant" })
+  assert.equal((await upgradeAs("network", a.id, UPGRADES.network[0].id)).status, 200)
   assert.equal((await host("/api/host/readout", {})).status, 409, "no readouts before the race")
   assert.equal(phaseOf(await stateNow()), "open", "no timer has run")
   const race = await host("/api/host/race", { seed: "gate" })
   assert.equal(race.status, 200, "the host runs the race at any time, with no timer")
   assert.equal(race.json.clock.status, "ended", "running the race ends play")
   assert.equal(race.json.clock.endedBy, "host")
+  assert.equal(race.json.race.format, RACE_FORMAT)
   const rows = Object.fromEntries(race.json.race.result.results.map((r) => [r.id, r]))
-  assert.equal(rows[a.id].pitch, approved.pitch.network, "only the approved table scores")
-  assert.deepEqual(rows[a.id].notApproved.sort(), ["dc", "oem"], "locked but not approved tables race on today's setup")
+  const team = teamOf(race.json, a.id)
+  assert.equal(rows[a.id].found, teamSeconds(team), "the race uses the seconds the ladder shows, upgrade included")
+  assert.equal(rows[a.id].found, Math.round((boardFor("network", pick("network")).seconds + upgradeSeconds(UPGRADES.network[0].gain)) * 100) / 100)
+  assert.equal(rows[a.id].pitch, tablePoints(team.finished.network.fit) + tablePoints(team.finished.oem.fit), "every finished table earns its table points")
+  assert.deepEqual(rows[a.id].notPlayed.sort(), ["compute", "dc"], "tables not finished race on the standard setup")
+  assert.deepEqual(rows[b.id].notPlayed.sort(), ["compute", "dc", "network", "oem"], "one lock of three is not a finished table")
+  assert.equal(rows[b.id].found, 0)
   assert.equal(rows[b.id].pitch, 0)
   assert.equal((await host("/api/host/race", { seed: "again" })).status, 409, "the race runs once until it is cleared")
   assert.equal((await call("/api/race/run", { password: PINS.race })).status, 409)
-  assert.equal((await tap(b.id, "oem", { vendor: "tier1" })).status, 409, "the race locks every table")
+  assert.equal((await tap(b.id, "network", { path: "crossconnect" })).status, 409, "the race locks every table")
   assert.equal((await addTeam("After The Flag")).status, 409)
   assert.equal((await timer({ action: "start" })).status, 409, "no timer once the race has run")
   assert.equal((await timer({ action: "reset" })).status, 409)
@@ -463,15 +490,16 @@ test("pitch, rejection and approval: a rejection reopens only that team at that 
   assert.equal((await call("/api/health")).json.phase, "race")
   const readout = await host("/api/host/readout", {})
   assert.ok(readout.json.readout.startedAt > 0)
-  assert.equal(readout.json.readout.endsAt, undefined, "readouts have no countdown")
   assert.equal((await call("/api/health")).json.phase, "readout")
 
   const cleared = await host("/api/host/unrace", {})
   assert.equal(cleared.json.race, null)
   assert.equal(cleared.json.readout, null)
   assert.equal(cleared.json.clock.status, "open", "clearing the race reopens play, untimed")
-  assert.equal((await tap(b.id, "oem", { vendor: "tier1" })).status, 200)
-  assert.equal(teamOf(await stateNow(), a.id).reviews.network.status, "approved", "approvals survive clearing the race")
+  assert.equal((await tap(b.id, "network", { path: "crossconnect" })).status, 200)
+  const kept = teamOf(await stateNow(), a.id)
+  assert.ok(kept.finished.network && kept.upgrades.network, "finished tables and upgrades survive clearing the race")
+  assert.equal((await tap(a.id, "network", { link: "single" })).status, 409, "and stay final")
 })
 
 test("the projector runs the race with the race password, during a running timer, and an empty game has nothing to race", async () => {
@@ -490,76 +518,66 @@ test("the projector runs the race with the race password, during a running timer
   await host("/api/host/unrace", {})
 })
 
-test("time up: a table still adjusting after a rejection races on today's setup, and the readout explains", async () => {
+test("time up: a finished table still counts and can still earn its upgrade; a table left part-way stays on the standard setup", async () => {
   const [a] = await newGame("Late")
-  await readBrief(a.id, "dc")
   await lockAll(a.id, "dc")
-  const arch = (path, body) => call(path, { station: "dc", ...body }, PINS.leader, "dc")
-  await call(`/api/teams/${a.id}/call`, { station: "dc" })
-  await arch("/api/architect/pitch", { action: "start", team: a.id })
-  await arch("/api/architect/decide", { team: a.id, decision: "reject", reason: "No N+1" })
-  assert.equal((await tap(a.id, "dc", { location: "colo" })).status, 200, "one dial relocked: adjusting")
+  await tap(a.id, "oem", { vendor: "tier1" })
   await timer({ action: "start", minutes: 1 })
   app.getState().clock.endsAt = Date.now() - 1
-  assert.equal((await tap(a.id, "dc", { cooling: "liquid" })).status, 409, "time is up")
-  assert.equal((await call(`/api/teams/${a.id}/call`, { station: "dc" })).status, 409, "no plan to pitch")
-  const team = teamOf(await stateNow(), a.id)
-  const story = tableStory(team, "dc")
-  assert.equal(story.status, "rejected")
-  assert.match(story.text, /Rejected on the first attempt \("No N\+1"\) and still adjusting when time ran out, so this table raced on today's setup/)
+  const refused = await tap(a.id, "oem", { payment: "lease" })
+  assert.equal(refused.status, 409, "time is up")
+  assert.match(refused.json.error, /Time is up/)
+  const s = await stateNow()
+  assert.equal(s.clock.status, "ended")
+  assert.equal(teamSeconds(teamOf(s, a.id)), boardFor("dc", pick("dc")).seconds, "the finished table counts; the one left at 1 of 3 does not")
+  assert.equal((await upgradeAs("dc", a.id, UPGRADES.dc[0].id)).status, 200, "the SA conversation may run past the timer")
   const race = await host("/api/host/race", { seed: "late" })
   const row = race.json.race.result.results.find((r) => r.id === a.id)
-  assert.ok(row.notApproved.includes("dc"), "the table was tried but not approved: it races on today's setup")
-  assert.equal(row.pitch, 0)
-  assert.equal(row.found, 0, "nothing found: today's setup at every table")
+  assert.deepEqual(row.notPlayed.sort(), ["compute", "network", "oem"])
+  assert.equal(row.found, teamSeconds(teamOf(race.json, a.id)))
   await host("/api/host/unrace", {})
 })
 
-test("a plan locked before time ran out can still be pitched and approved after it", async () => {
-  const [a, b] = await newGame("Just", "Missed")
-  await readBrief(a.id, "compute")
-  await readBrief(b.id, "compute")
-  await lockAll(a.id, "compute")
-  await tap(b.id, "compute", { size: "medium" })
-  await timer({ action: "start", minutes: 1 })
-  app.getState().clock.endsAt = Date.now() - 1
-  assert.equal((await stateNow()).clock.status, "ended")
-  assert.equal((await call(`/api/teams/${a.id}/call`, { station: "compute" })).status, 200, "the queue stays open for a plan locked in time")
-  assert.equal((await call(`/api/teams/${b.id}/call`, { station: "compute" })).status, 409, "a table that was not locked in time has nothing to pitch")
-  const arch = (path, body) => call(path, { station: "compute", ...body }, PINS.leader, "compute")
-  assert.equal((await arch("/api/architect/pitch", { action: "start", team: a.id })).status, 200)
-  const ok = await arch("/api/architect/decide", { team: a.id, decision: "approve" })
-  assert.equal(teamOf(ok.json, a.id).reviews.compute.status, "approved")
+test("the ticker keeps the latest results only, newest first", async () => {
+  const teams = await newGame("One", "Two", "Three", "Four")
+  for (const t of teams) for (const station of STATIONS) await lockAll(t.id, station.id)
+  const s = await stateNow()
+  assert.equal(RECENT_MAX, 12)
+  assert.equal(s.recent.length, RECENT_MAX, "sixteen results, twelve kept")
+  for (const e of s.recent) assert.deepEqual(Object.keys(e).sort(), ["at", "kind", "station", "team", "text"])
+  assert.ok(s.recent.every((e, i) => i === 0 || e.at <= s.recent[i - 1].at), "newest first")
+  assert.deepEqual([s.recent[0].team, s.recent[0].station], [teams[3].id, STATIONS[3].id])
+  assert.ok(!s.recent.some((e) => e.team === teams[0].id), "the oldest results have dropped off")
+  assert.ok(s.recent.every((e) => /^(One|Two|Three|Four) found 0\.\d\d s at /.test(e.text)))
 })
 
-test("the approval gate scores FIT: an approved over-cap board earns far less than an in-zone one; tuning is logged", async () => {
-  const [zone, over] = await newGame("Zone", "Over")
-  for (const t of [zone, over]) await readBrief(t.id, "oem")
-  await lockAll(zone.id, "oem")
-  for (const [k, v] of Object.entries({ vendor: "dgx", payment: "buy", support: "4h" })) await tap(over.id, "oem", { [k]: v })
-  const sim = await call(`/api/teams/${zone.id}/sim`, { station: "oem" })
-  assert.equal(sim.json.runs.inZone, true)
-  assert.ok(sim.json.runs.firstZoneAt > 0 && sim.json.runs.lastFit >= 80, "the host feed sees the latest FIT")
-  const arch = (path, body) => call(path, { station: "oem", ...body }, PINS.leader, "oem")
-  const points = {}
-  for (const t of [zone, over]) {
-    const plan = teamOf(await stateNow(), t.id).plans.oem
-    await call(`/api/teams/${t.id}/call`, { station: "oem" })
-    await arch("/api/architect/pitch", { action: "start", team: t.id })
-    const res = await arch("/api/architect/decide", { team: t.id, decision: "approve" })
-    points[t.id] = { plan, pitch: teamOf(res.json, t.id).pitch.oem }
-  }
-  assert.equal(points[over.id].plan.status, "over")
-  assert.ok(points[over.id].plan.fit <= 40)
-  assert.ok(points[zone.id].pitch >= points[over.id].pitch * 2, `in zone ${points[zone.id].pitch} vs over the cap ${points[over.id].pitch}`)
+test("the poll: an unchanged game is answered without the state, a changed one with it and the server's clock", async () => {
+  const [a] = await newGame("Poll")
+  const s = await stateNow()
+  assert.ok(Math.abs(s.now - Date.now()) < 5000)
+  const same = await call(`/api/state?since=${s.version}&game=${s.id}`)
+  assert.deepEqual(Object.keys(same.json).sort(), ["id", "now", "unchanged", "version"])
+  assert.equal(same.json.unchanged, true)
+  assert.equal((await call(`/api/state?since=${s.version}&game=another-game`)).json.teams.length, 1, "another game's version is never 'unchanged'")
+  await tap(a.id, "dc", { location: "colo" })
+  const next = await call(`/api/state?since=${s.version}&game=${s.id}`)
+  assert.equal(next.json.version, s.version + 1)
+  assert.equal(next.json.teams[0].choices.location, "colo")
+  assert.ok(next.json.now >= s.now)
+  assert.deepEqual({ ...next.json, now: 0 }, { ...app.getState(), now: 0 }, "the poll carries the whole state and nothing else")
 })
 
 test("removed routes and retired tables are gone", async () => {
-  await newGame("A")
-  for (const path of ["/api/host/setup", "/api/host/phase", "/api/host/architect", "/api/leader/architect", "/api/teams/t1/architect", "/api/host/clock", "/api/teams/t1/submit"]) {
-    assert.equal((await call(path, {}, PINS.host)).status, 404, path)
-  }
-  for (const old of ["ai", "storage", "governance"]) assert.equal((await call("/api/teams/t1/choices", { station: old, choices: {} })).status, 400, `${old} is not a table`)
+  const [a] = await newGame("A")
+  await lockAll(a.id, "dc")
+  const gone = ["/api/host/setup", "/api/host/phase", "/api/host/architect", "/api/leader/architect", "/api/host/clock", "/api/host/queue",
+    "/api/architect/pitch", "/api/architect/decide", "/api/architect/availability",
+    ...["architect", "submit", "call", "brief", "checkin", "checkout", "presence", "sim"].map((action) => `/api/teams/${a.id}/${action}`)]
+  for (const path of gone) assert.equal((await call(path, { station: "dc", team: a.id, action: "start", decision: "approve" }, PINS.host, "dc")).status, 404, path)
+  assert.equal((await call("/api/presence")).status, 404, "GET /api/presence")
+  const s = await stateNow()
+  for (const key of ["tables", "queues", "architects", "pitches"]) assert.equal(s[key], undefined, `the state has no ${key}`)
+  for (const old of ["ai", "storage", "governance"]) assert.equal((await call(`/api/teams/${a.id}/choices`, { station: old, choices: {} })).status, 400, `${old} is not a table`)
   assert.equal((await call("/api/login", { pin: PINS.leader, station: "ai" })).status, 400)
 })
 
@@ -614,13 +632,13 @@ test("PIN-protected routes rate limit repeated failed attempts per client IP", a
   assert.equal((await addTeam("Not Limited", ip)).status === 429, false, "joining as a team is not a PIN route")
 })
 
-test("state survives a server restart", async () => {
+test("state survives a server restart: choices, finished tables, upgrades, the ticker and the timer", async () => {
   const [a] = await newGame("Keep A", "Keep B")
   await timer({ action: "start", minutes: 20 })
-  await call(`/api/teams/${a.id}/checkin`, { station: "dc" })
-  await readBrief(a.id, "dc")
   await tap(a.id, "dc", { location: "colo" })
   await tap(a.id, "dc", { cooling: "liquid" })
+  await lockAll(a.id, "network")
+  assert.equal((await upgradeAs("network", a.id, UPGRADES.network[1].id)).status, 200)
   const before = app.getState()
   const restarted = createApp({ dataDir: dir, env: ENV })
   try {
@@ -628,155 +646,162 @@ test("state survives a server restart", async () => {
     assert.equal(again.id, before.id)
     assert.deepEqual(again.teams.map((t) => [t.id, t.name, t.color]), before.teams.map((t) => [t.id, t.name, t.color]))
     assert.equal(again.teamSeq, 2)
-    assert.deepEqual(again.teams[0].choices, { location: "colo", cooling: "liquid" })
-    assert.equal(again.teams[0].plans.dc, undefined, "two locks are not a plan")
-    assert.ok(again.teams[0].briefRead.dc > 0)
-    assert.equal(again.tables.dc.team, a.id)
+    assert.deepEqual(again.teams[0].choices, { location: "colo", cooling: "liquid", ...pick("network") })
+    assert.equal(again.teams[0].finished.dc, undefined, "two locks do not finish a table")
+    assert.deepEqual(again.teams[0].finished.network, before.teams[0].finished.network)
+    assert.deepEqual(again.teams[0].upgrades, before.teams[0].upgrades)
+    assert.deepEqual(again.recent, before.recent)
     assert.equal(again.clock.status, "running")
     assert.equal(again.clock.endsAt, before.clock.endsAt)
+    assert.deepEqual(again, before, "nothing else changed either")
   } finally {
     restarted.close()
   }
 })
 
-test("an old save migrates: locked plans become three locks (attempt 1), sent back becomes rejected, pins are dropped", async () => {
-  const other = await mkdtemp(join(tmpdir(), "podium-old-"))
+test("a save written before the simplification loads cleanly: teams and choices kept, three locks count as finished, the old race cleared", async () => {
+  const raw = await readFile(new URL("./fixtures/save-before-simplification.json", import.meta.url), "utf8")
+  const saved = JSON.parse(raw)
+  /* The fixture was written by the server as it was before this work: queues, reviews, attempts, read briefs and a 56-lap race. */
+  assert.ok(saved.queues && saved.architects && saved.tables && saved.race && saved.race.format === undefined && saved.readout, "the fixture is in the old format")
+  assert.ok(saved.teams.length === 2 && saved.teams.every((t) => t.briefRead && t.reviews && t.attempts && t.plans))
+  assert.equal(saved.teams[0].reviews.network.status, "approved")
+  assert.equal(saved.teams[1].reviews.compute.status, "rejected")
+  for (const pin of Object.values(DEFAULT_PINS)) assert.ok(!raw.toLowerCase().includes(pin.toLowerCase()), "the fixture holds no PIN")
+
+  const other = await mkdtemp(join(tmpdir(), "podium-fixture-"))
+  await writeFile(join(other, "state.json"), raw)
+  const loaded = createApp({ dataDir: other, env: ENV })
+  const srv = createServer(loaded.handle)
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve))
+  const url = `http://127.0.0.1:${srv.address().port}`
+  const post = async (path, body, pin, station) => {
+    const res = await fetch(url + path, { method: "POST", headers: { "content-type": "application/json", ...(pin ? { "x-pin": pin } : {}), ...(station ? { "x-station": station } : {}) }, body: JSON.stringify(body) })
+    return { status: res.status, json: await res.json() }
+  }
   try {
-    const plan = { id: "OLD01", station: "network", at: 1000, budget: "standard", choices: pick("network"), fit: 90, status: "zone", inZone: true, decisions: [], board: { seconds: 0.3, values: {} } }
-    const endsAt = Date.now() + 60_000
-    await writeFile(join(other, "state.json"), JSON.stringify({
-      id: "old", version: 9, settings: { stations: ["compute", "ai", "storage", "network", "oem"], gameMinutes: 90, briefMinutes: 5, playMinutes: 35 }, clock: { status: "running", endsAt }, pins: { host: "x" },
-      teams: [
-        { id: "t1", name: "Old", rank: 3, choices: { cpu: "grace", link: "redundant" }, architect: { enabled: true } },
-        { id: "t2", name: "Locked", choices: { ...pick("network"), ...pick("oem") }, plans: { network: plan }, submitted: { network: 1000 }, reviews: { network: { status: "approved", by: "A", at: 2000, points: 25 }, oem: { status: "sentBack", by: "B", at: 3000, reason: "Again" } }, pitch: { network: 25 } },
-      ],
-    }))
-    const old = createApp({ dataDir: other, env: {} })
-    old.close()
-    const s = old.getState()
-    assert.equal(s.pins, undefined)
-    assert.deepEqual(s.settings, { budget: "standard", stations: ["compute", "network", "oem"] }, "the session plan's minutes are gone")
-    assert.equal(s.clock.status, "running", "a running timer carries on")
-    assert.equal(s.clock.endsAt, endsAt)
-    assert.equal(s.teamSeq, 2)
-    const [t1, t2] = s.teams
-    assert.deepEqual(t1.choices, { link: "redundant" })
-    assert.equal(t1.color, TEAM_COLORS[0], "a team saved without a colour gets one")
-    assert.equal(t1.architect, undefined)
-    assert.equal(t1.tier, undefined)
-    assert.equal(t1.rank, undefined)
-    assert.equal(t1.attempts.network, undefined, "one lock is not an attempt")
-    assert.ok(t1.briefRead.network > 0, "a table already being played counts as a read brief")
-    assert.equal(t2.reviews.network.status, "approved")
-    assert.equal(t2.reviews.network.attempt, 1)
-    assert.equal(t2.attempts.network, 1)
-    assert.equal(t2.reviews.oem.status, "rejected", "sent back becomes rejected")
-    assert.ok(t2.plans.oem, "three old locks without a plan become attempt 2 after a rejection")
-    assert.equal(t2.attempts.oem, 2)
-    assert.equal(t2.reviews.oem.attempt, 1)
-    assert.ok(t2.briefRead.oem > 0)
+    assert.deepEqual(await readdir(other), ["state.json"], "the save was read, not set aside as damaged")
+    const s = structuredClone(loaded.getState())
+    assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "settings", "teamSeq", "teams", "version"], "queues, pitches, availability and seats are dropped")
+    assert.deepEqual([s.id, s.version, s.teamSeq], [saved.id, saved.version, 2])
+    assert.deepEqual(s.settings, { budget: "standard", stations: ["network", "oem", "dc", "compute"] })
+    assert.deepEqual(s.teams.map((t) => [t.id, t.name, t.color]), saved.teams.map((t) => [t.id, t.name, t.color]), "the teams are kept")
+    for (const t of s.teams) assert.deepEqual(Object.keys(t).sort(), ["choices", "color", "finished", "id", "name", "touched", "upgrades"], "reviews, attempts, ghosts, plans and read briefs are dropped")
+    const [one, two] = s.teams
+    assert.deepEqual(one.choices, saved.teams[0].choices, "every choice is kept")
+    assert.deepEqual(one.finished.network, { at: saved.teams[0].submitted.network, fit: 95, seconds: 0.32, status: "zone", inZone: true }, "the approved table is finished")
+    assert.equal(one.finished.oem.status, "over", "a table with three locks is finished whatever its old review status: this one was locked and queued, never approved")
+    assert.equal(one.finished.oem.at, saved.teams[0].submitted.oem)
+    assert.deepEqual(one.touched, saved.teams[0].touched)
+    assert.deepEqual(two.choices, { location: "colo", cooling: "liquid", size: "medium" }, "a rejected table keeps only what was locked again, as the old game left it")
+    assert.deepEqual(two.finished, {}, "part-way tables are not finished")
+    assert.equal(s.race, null, "the old 56-lap race result cannot be shown by this version: it is cleared")
+    assert.equal(s.readout, null)
+    assert.deepEqual(s.clock, { status: "open", totalMs: 0, endsAt: null, remainingMs: null, endedAt: null, endedBy: null, pausedAt: null }, "and play reopens untimed, as Clear the race would")
+    assert.deepEqual(s.recent, [])
+    assert.equal(teamSeconds(one), 0.32)
+    assert.equal(teamSeconds(two), 0)
+
+    /* The migrated game plays on: a team carries on where it left off, the SA upgrades a finished table, a new team joins, the race runs. */
+    assert.equal((await post("/api/teams/t2/choices", { station: "dc", choices: { power: "cap85" } })).json.finished.inZone, true)
+    assert.equal((await post("/api/teams/t1/choices", { station: "network", choices: { link: "single" } })).status, 409, "a finished table stays final")
+    assert.equal((await post("/api/architect/upgrade", { station: "network", team: "t1", upgrade: UPGRADES.network[0].id }, PINS.leader, "network")).status, 200)
+    assert.equal((await post("/api/teams", { name: "Walk Ins" })).json.team.id, "t3")
+    assert.equal((await post("/api/host/race", { seed: "after" }, PINS.host)).status, 200)
+
+    /* What it saved is in today's format and reloads as it is. */
+    const again = createApp({ dataDir: other, env: ENV })
+    assert.deepEqual(again.getState(), JSON.parse(JSON.stringify(loaded.getState())))
+    assert.equal(again.getState().race.format, RACE_FORMAT)
   } finally {
+    loaded.close()
+    await new Promise((resolve) => srv.close(resolve))
     await rm(other, { recursive: true, force: true })
   }
 })
 
-test("a save from the host-run game migrates: lobby, brief and brief-over become open untimed play, keeping teams, choices, plans, reviews, attempts and a finished race", async () => {
-  const other = await mkdtemp(join(tmpdir(), "podium-phases-"))
-  const plan = { id: "KEEP1", station: "network", at: 1000, budget: "tight", choices: pick("network"), fit: 90, status: "zone", inZone: true, decisions: [], board: { seconds: 0.3, values: {} } }
+test("older saves migrate too: retired tables and stray keys go, an old locked plan fills its dials, a sent-back table with three choices is finished", () => {
+  const plan = { id: "OLD01", station: "network", at: 1000, budget: "standard", choices: pick("network"), fit: 90, status: "zone", inZone: true, decisions: [], board: { seconds: 0.3, values: {} } }
+  const endsAt = Date.now() + 60_000
+  const s = migrateState({
+    id: "old", version: 9, settings: { stations: ["compute", "ai", "storage", "network", "oem"], gameMinutes: 90, briefMinutes: 5, playMinutes: 35 }, clock: { status: "running", endsAt }, pins: { host: "x" },
+    tables: { network: { team: "t1" } }, queues: { network: [{ team: "t2" }] }, architects: { network: { available: true } }, pitches: {},
+    teams: [
+      { id: "t1", name: "Old", rank: 3, tier: "midfield", choices: { cpu: "grace", link: "redundant" }, architect: { enabled: true }, briefRead: { network: 5 }, upgrades: { network: { id: "steering", gain: 9 } } },
+      { id: "t2", name: "Locked", choices: { ...pick("oem") }, plans: { network: plan }, submitted: { network: 1000 }, reviews: { network: { status: "approved", by: "A", at: 2000, points: 25 }, oem: { status: "sentBack", by: "B", at: 3000, reason: "Again" } }, pitch: { network: 25 }, attempts: { network: 1 }, previous: { oem: { vendor: "dgx" } } },
+      null, "junk",
+    ],
+  })
+  assert.equal(s.pins, undefined)
+  assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "settings", "teamSeq", "teams", "version"])
+  assert.deepEqual(s.settings, { budget: "standard", stations: ["compute", "network", "oem"] }, "retired tables and the old session plan's minutes are gone")
+  assert.equal(s.clock.status, "running", "a running timer carries on")
+  assert.equal(s.clock.endsAt, endsAt)
+  assert.equal(s.teamSeq, 2)
+  const [t1, t2] = s.teams
+  assert.equal(s.teams.length, 2, "entries that are not teams are dropped")
+  assert.deepEqual(t1, { id: "t1", name: "Old", color: TEAM_COLORS[0], choices: { link: "redundant" }, touched: {}, finished: {}, upgrades: {} }, "invalid choices, tiers and ranks go; an upgrade on a table that is not finished goes too")
+  assert.deepEqual(t2.choices, { ...pick("oem"), ...pick("network") }, "the old plan's choices count as locks")
+  assert.equal(t2.finished.network.at, 1000)
+  assert.equal(t2.finished.network.inZone, true)
+  assert.ok(t2.finished.oem, "three choices are a finished table, sent back or not")
+  assert.deepEqual(Object.keys(t2).sort(), ["choices", "color", "finished", "id", "name", "touched", "upgrades"])
+  for (const junk of [null, {}, { teams: "none" }, [], "state"]) assert.throws(() => migrateState(junk), /not a Podium state file/)
+})
+
+test("saved clocks, races and tickers: old phases become open play, a timer carries on, a race in today's format is kept and an older one is cleared", () => {
   const teams = () => [
-    { id: "t1", name: "Scuderia Silicon", color: "#e10600", choices: { ...pick("network"), vendor: "tier1" }, touched: { network: 900, oem: 950 }, submitted: { network: 1000 }, scores: { network: { total: 25, at: 2000 } }, pitch: { network: 25 }, visits: {}, sims: {},
-      plans: { network: plan }, reviews: { network: { status: "approved", by: "Sam", at: 2000, points: 25, attempt: 2 } }, briefRead: { network: 800, oem: 940 }, attempts: { network: 2 }, previous: { network: { link: "single" } } },
-    { id: "t2", name: "Photon Racing", color: "#00a3ff", choices: {}, touched: {}, submitted: {}, scores: {}, pitch: {}, visits: {}, sims: {}, plans: {}, reviews: {}, briefRead: {}, attempts: {}, previous: {} },
+    { id: "t1", name: "Scuderia Silicon", color: "#e10600", choices: { ...pick("network"), vendor: "tier1" }, touched: { network: 900, oem: 950 }, finished: { network: { at: 1000 } }, upgrades: { network: { id: UPGRADES.network[0].id, gain: 7, at: 1500, by: "Sam" } } },
+    { id: "t2", name: "Photon Racing", color: "#00a3ff", choices: {} },
   ]
-  const settings = { briefMinutes: 5, playMinutes: 35, raceMinutes: 1, readoutMinutes: 9, budget: "tight", stations: ["network", "oem", "dc", "compute"] }
+  const settings = { briefMinutes: 5, playMinutes: 35, budget: "tight", stations: ["network", "oem", "dc", "compute"] }
   const lobbyClock = { status: "lobby", totalMs: 35 * 60_000, endsAt: null, remainingMs: null, endedAt: null, endedBy: null }
-  const load = async (saved) => {
-    await writeFile(join(other, "state.json"), JSON.stringify({ id: "host-run", version: 41, settings, readout: null, tables: {}, queues: { network: [] }, architects: {}, pitches: {}, race: null, ...saved, teams: teams() }))
-    const loaded = createApp({ dataDir: other, env: ENV })
-    return loaded
+  const load = (saved) => migrateState({ id: "host-run", version: 41, settings, readout: null, race: null, ...saved, teams: teams() })
+  const old = { lobby: { status: "idle", endsAt: null }, brief: { status: "running", startedAt: Date.now(), endsAt: Date.now() + 240_000 }, briefDone: { status: "done", endsAt: Date.now() - 5 } }
+  for (const [phase, brief] of Object.entries(old)) {
+    const s = load({ brief, clock: lobbyClock })
+    assert.equal(phaseOf(s), "open", `${phase} becomes open play`)
+    assert.deepEqual(s.clock, { status: "open", totalMs: 0, endsAt: null, remainingMs: null, endedAt: null, endedBy: null, pausedAt: null }, `${phase}: no timer`)
+    assert.equal(s.brief, undefined, "the host-run brief is dropped")
+    assert.deepEqual(s.settings, { budget: "tight", stations: ["network", "oem", "dc", "compute"] }, "the budget level is kept")
+    assert.deepEqual([s.id, s.version, s.teamSeq], ["host-run", 41, 2])
+    const [t1] = s.teams
+    assert.deepEqual(t1.choices, { ...pick("network"), vendor: "tier1" })
+    const board = boardFor("network", pick("network"), "tight")
+    assert.deepEqual(t1.finished, { network: { at: 1000, fit: board.fit, seconds: board.seconds, status: board.status, inZone: board.inZone } }, "a finished table is re-scored on the saved budget")
+    assert.deepEqual(t1.upgrades, board.inZone ? { network: { id: UPGRADES.network[0].id, gain: UPGRADES.network[0].gain, at: 1500, by: "Sam" } } : {}, "an upgrade's gain always comes from the catalog")
   }
-  try {
-    const old = { lobby: { status: "idle", endsAt: null }, brief: { status: "running", startedAt: Date.now(), endsAt: Date.now() + 240_000 }, briefDone: { status: "done", endsAt: Date.now() - 5 } }
-    for (const [phase, brief] of Object.entries(old)) {
-      const loaded = await load({ brief, clock: lobbyClock })
-      const s = loaded.getState()
-      try {
-        assert.equal(phaseOf(s), "open", `${phase} becomes open play`)
-        assert.deepEqual(s.clock, { status: "open", totalMs: 0, endsAt: null, remainingMs: null, endedAt: null, endedBy: null, pausedAt: null }, `${phase}: no timer`)
-        assert.equal(s.brief, undefined, "the host-run brief is dropped")
-        assert.deepEqual(s.settings, { budget: "tight", stations: ["network", "oem", "dc", "compute"] }, "the budget level is kept")
-        assert.equal(s.id, "host-run")
-        assert.equal(s.version, 41)
-        assert.equal(s.teamSeq, 2, "the next team to add itself is t3")
-        const [t1, t2] = s.teams
-        assert.deepEqual([t1.id, t1.name, t1.color, t2.id, t2.name, t2.color], ["t1", "Scuderia Silicon", "#e10600", "t2", "Photon Racing", "#00a3ff"])
-        assert.deepEqual(t1.choices, { ...pick("network"), vendor: "tier1" })
-        assert.deepEqual(t1.plans.network, plan)
-        assert.deepEqual(t1.reviews.network, { status: "approved", by: "Sam", at: 2000, points: 25, attempt: 2 })
-        assert.deepEqual(t1.attempts, { network: 2 })
-        assert.deepEqual(t1.previous, { network: { link: "single" } })
-        assert.deepEqual(t1.briefRead, { network: 800, oem: 940 })
-        assert.equal(t1.pitch.network, 25)
-      } finally {
-        loaded.close()
-      }
-    }
 
-    /* The migrated game is playable with no host action: the old team locks another dial, and a new team joins as t3. */
-    const loaded = await load({ brief: old.brief, clock: lobbyClock })
-    const srv = createServer(loaded.handle)
-    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve))
-    const url = `http://127.0.0.1:${srv.address().port}`
-    const post = async (path, body) => {
-      const res = await fetch(url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-      return { status: res.status, json: await res.json() }
-    }
-    try {
-      assert.equal((await post("/api/teams/t1/choices", { station: "oem", choices: { payment: "lease" } })).status, 200)
-      const joined = await post("/api/teams", { name: "Walk Ins" })
-      assert.equal(joined.status, 201)
-      assert.equal(joined.json.team.id, "t3")
-      assert.equal(joined.json.team.color, TEAM_COLORS[2])
-    } finally {
-      loaded.close()
-      await new Promise((resolve) => srv.close(resolve))
-    }
+  /* A race in today's format, mid-readout: the result and the readout survive, and play stays closed until the race is cleared. */
+  const race = { format: RACE_FORMAT, seed: "kept", ranAt: 5000, ranBy: "host", budget: "tight", result: { results: [{ id: "t1", position: 1 }, { id: "t2", position: 2 }], standings: [{ id: "t1" }, { id: "t2" }], events: [] } }
+  const ended = { ...lobbyClock, status: "ended", remainingMs: 0, endedAt: 4000, endedBy: "host" }
+  const raced = load({ clock: ended, race, readout: { startedAt: 6000, endsAt: 6000 + 9 * 60_000 } })
+  assert.deepEqual(raced.race, race, "the finished race is kept as it was")
+  assert.deepEqual(raced.readout, { startedAt: 6000 }, "the readout carries on")
+  assert.equal(phaseOf(raced), "readout")
+  assert.equal(raced.clock.endedAt, 4000)
 
-    /* A finished race, mid-readout: the result and the readout survive, and play stays closed until the race is cleared. */
-    const race = { seed: "old-race", ranAt: 5000, ranBy: "host", budget: "tight", result: { results: [{ id: "t1", position: 1 }, { id: "t2", position: 2 }], standings: [{ id: "t1" }, { id: "t2" }], events: [] } }
-    const raced = await load({ brief: { status: "done", endsAt: 100 }, clock: { ...lobbyClock, status: "ended", remainingMs: 0, endedAt: 4000, endedBy: "host" }, race, readout: { startedAt: 6000, endsAt: 6000 + 9 * 60_000 } })
-    try {
-      const s = raced.getState()
-      assert.deepEqual(s.race, race, "the finished race is kept as it was")
-      assert.deepEqual(s.readout, { startedAt: 6000 }, "the readout carries on, without its countdown")
-      assert.equal(phaseOf(s), "readout")
-      assert.equal(s.clock.status, "ended")
-      assert.equal(s.clock.endedAt, 4000)
-      assert.deepEqual(s.teams[0].plans.network, plan)
-    } finally {
-      raced.close()
-    }
+  /* A race from an older version cannot be shown: it is cleared as "Clear the race" would, so play reopens untimed. */
+  const stale = load({ clock: ended, race: { ...race, format: undefined }, readout: { startedAt: 6000 } })
+  assert.equal(stale.race, null)
+  assert.equal(stale.readout, null)
+  assert.equal(phaseOf(stale), "open")
 
-    /* Time was up but the race had not run: it stays "time is up" (a plan locked in time can still be pitched). */
-    const ended = await load({ brief: { status: "done", endsAt: 100 }, clock: { ...lobbyClock, status: "ended", remainingMs: 0, endedAt: 4000, endedBy: "time" } })
-    try {
-      assert.equal(phaseOf(ended.getState()), "ended")
-      assert.equal(ended.getState().clock.endedAt, 4000)
-    } finally {
-      ended.close()
-    }
+  /* Time was up but the race had not run: it stays "time is up". A paused timer stays paused with its time. */
+  const timeUp = load({ clock: { ...ended, endedBy: "time" } })
+  assert.equal(phaseOf(timeUp), "ended")
+  assert.equal(timeUp.clock.endedAt, 4000)
+  const paused = load({ clock: { ...lobbyClock, status: "paused", remainingMs: 61_000, pausedAt: 3000 } })
+  assert.equal(phaseOf(paused), "paused")
+  assert.equal(paused.clock.remainingMs, 61_000)
 
-    /* A paused timer stays paused with its time. */
-    const paused = await load({ brief: { status: "done", endsAt: 100 }, clock: { ...lobbyClock, status: "paused", remainingMs: 61_000, pausedAt: 3000 } })
-    try {
-      assert.equal(phaseOf(paused.getState()), "paused")
-      assert.equal(paused.getState().clock.remainingMs, 61_000)
-    } finally {
-      paused.close()
-    }
-  } finally {
-    await rm(other, { recursive: true, force: true })
-  }
+  /* The ticker: only well-formed lines about teams still in the game, capped. */
+  const line = (i, extra = {}) => ({ at: 1000 - i, team: "t1", station: "network", kind: "found", text: `line ${i}`, ...extra })
+  const recent = load({ clock: lobbyClock, recent: [line(0, { pin: "x" }), line(1, { team: "gone" }), line(2, { station: "ai" }), { text: "no time" }, null, ...Array.from({ length: 20 }, (_, i) => line(i + 3))] }).recent
+  assert.equal(recent.length, RECENT_MAX)
+  assert.deepEqual(recent[0], { at: 1000, team: "t1", station: "network", kind: "found", text: "line 0" })
+  assert.equal(recent[1].text, "line 3")
+  assert.deepEqual(load({ clock: lobbyClock, recent: "junk" }).recent, [])
 })
 
 test("a damaged state file is kept aside and a blank game starts", async () => {
