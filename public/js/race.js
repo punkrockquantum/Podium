@@ -1,12 +1,12 @@
 /**
  * The Austin, Texas 2027 Grand Prix at the Circuit of the Americas (56 laps of 5.513 km, 20 turns),
- * simulated lap by lap from each team's APPROVED boards (unapproved tables race on the customer's
- * existing setup). Seeded, so the server, the race screen and every iPad replay the same race.
+ * simulated lap by lap from each team's finished tables (a table that is not finished races on the
+ * standard setup). Seeded, so the server, the race screen and every iPad replay the same race.
  *
  * Lap pace is literally the seconds per lap the team found on the boards the race sees. Incidents come from dial settings the
  * team could see on its boards, and every ticker line says who, why and what it cost.
  */
-import { PITCH_MAX, STATIONS, FINALE } from "./catalog.js"
+import { TABLE_POINTS_MAX, STATIONS, FINALE } from "./catalog.js"
 import { secondsTotal } from "./model.js"
 
 export const LAPS = FINALE.laps
@@ -49,7 +49,7 @@ export function rng(seed) {
   return { next, normal, int: (lo, hi) => lo + Math.floor(next() * (hi - lo + 1)) }
 }
 
-/** Table points (approved tables only) for one team across the tables in play. */
+/** Table points (finished tables only) for one team across the tables in play. */
 export function pitchTotal(pitch = {}, stationIds = STATIONS.map((s) => s.id)) {
   return stationIds.reduce((total, id) => total + (Number.isFinite(pitch[id]) ? pitch[id] : 0), 0)
 }
@@ -66,7 +66,7 @@ const strategyOf = (ev) => 0.45 + 0.55 * (((ev.fit.network ?? 50) + (ev.fit.comp
 const PLACE = { factory: "factory server room", cheap: "remote cheap-power hall" }
 const COOLING = { air: "air cooling", reardoor: "rear-door cooling", liquid: "liquid cooling" }
 
-export const pitchMax = (stationIds = STATIONS.map((s) => s.id)) => stationIds.length * PITCH_MAX
+export const pitchMax = (stationIds = STATIONS.map((s) => s.id)) => stationIds.length * TABLE_POINTS_MAX
 
 const clampNoise = (value) => Math.max(-NOISE_CAP, Math.min(NOISE_CAP, value))
 const placesText = (n) => `${n} place${n === 1 ? "" : "s"}`
@@ -135,7 +135,7 @@ function heatIncident(ev) {
 }
 
 /**
- * entries: [{ id, name, color, tier?, pitch, evaluation, system?, missed?, notApproved? }]
+ * entries: [{ id, name, color, pitch, evaluation, system?, seconds?, notPlayed? }]
  * Returns the classification, per-car cumulative times for the animation, and a ticker of events.
  */
 export function runRace(entries, seed = "podium", stationIds = STATIONS.map((s) => s.id)) {
@@ -187,8 +187,7 @@ export function runRace(entries, seed = "podium", stationIds = STATIONS.map((s) 
       lapTimes: [],
       quali: pace + clampNoise(r.normal() * 0.1),
       pitch: pitchTotal(entry.pitch, stationIds),
-      missed: entry.missed || [],
-      notApproved: entry.notApproved || [],
+      notPlayed: entry.notPlayed || [],
     }
   })
 
@@ -330,8 +329,7 @@ export function runRace(entries, seed = "podium", stationIds = STATIONS.map((s) 
       score: car.pitch + racePoints * RACE_POINT_MULT - car.penaltyPoints,
       caught: Object.keys(car.caught),
       incidents: car.incidents.filter((inc) => inc.effect).map((inc) => ({ id: inc.id, lap: inc.lap, loss: inc.loss, places: inc.places, effect: inc.effect, cause: inc.cause, station: inc.station, dial: inc.dial, good: Boolean(inc.good) || inc.loss < 0 })),
-      missed: car.missed,
-      notApproved: car.notApproved,
+      notPlayed: car.notPlayed,
     }
   })
   const fastest = [...results].sort((a, b) => a.bestLap - b.bestLap)[0]

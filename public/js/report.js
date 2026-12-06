@@ -1,12 +1,11 @@
 /**
  * The per-team readout after the race: the result, the lessons the team achieved, what to do
  * differently (naming the dial, the better setting, why, and the provider's role), the race
- * incidents and a thumbnail of every board the race used. Pure: the race screen, the host and the
- * tests share it.
+ * incidents and a thumbnail of every board the race used. Also "What we learned": the four
+ * principles with how the room did on each. Pure: the race screen, the host and the tests share it.
  */
 import * as C from "./catalog.js"
-import { boardFor, choicesOf, pickedOption } from "./model.js"
-import { attemptWord } from "./approval.js"
+import { boardFor, tableResult, betterSetup } from "./model.js"
 
 const stationOf = (id) => C.byId(C.STATIONS, id)
 
@@ -16,71 +15,44 @@ export function podium(race) {
   return [top[1], top[0], top[2]].filter(Boolean)
 }
 
-const isApproved = (team, id) => team?.reviews?.[id]?.status === "approved"
-
-/**
- * What happened at one table, for the readout: how many designs the team completed (attempts) and
- * why the race used the approved board or today's setup.
- */
-export function tableStory(team, id) {
-  const review = team?.reviews?.[id]
-  const attempts = Number(team?.attempts?.[id]) || 0
-  const plan = team?.plans?.[id]
-  const locked = C.decisionsFor(id).filter((d) => team?.choices?.[d.id] !== undefined).length
-  const nth = attemptWord(Math.max(1, attempts))
-  if (review?.status === "approved") return { attempts, status: "approved", text: attempts > 1 ? `Approved on the ${nth}: the SA rejected the earlier design and you adjusted it.` : "Approved on the first attempt." }
-  if (plan) return { attempts, status: "locked", text: `All three choices were locked (${nth}) but the SA had not approved them when time ran out, so this table raced on today's setup.` }
-  if (review?.status === "rejected") return { attempts, status: "rejected", text: `Rejected on the ${nth} ("${review.reason || "no reason given"}") and still adjusting when time ran out, so this table raced on today's setup.` }
-  if (locked) return { attempts, status: "draft", text: `Only ${locked} of 3 choices were locked when time ran out, so this table raced on today's setup.` }
-  return { attempts, status: "none", text: "Not played: this table raced on today's setup." }
+/** What happened at one table, in one line: finished (and how), part-way, or not played. */
+export function tableStory(team, id, budget = C.DEFAULT_BUDGET) {
+  const t = tableResult(team, id, budget)
+  if (!t.finished) return { status: t.state, text: t.locked ? `Only ${t.locked} of ${t.of} choices were locked, so this table stayed on the standard setup.` : "Not played: this table stayed on the standard setup." }
+  const upgrade = t.upgrade ? ` Your SA added ${C.upgradeLabel(t.upgrade)}.` : ""
+  if (t.inZone) return { status: "zone", text: `Finished in the zone.${upgrade}` }
+  if (!t.board.allowed) return { status: t.state, text: `Finished, but not allowed: ${t.board.breaches[0].title.toLowerCase()}.` }
+  return { status: "off", text: "Finished, off target." }
 }
 
-/** The best single-dial change on one board: in the zone first, then the highest FIT. */
-function bestChange(stationId, choices, budget) {
-  const now = boardFor(stationId, choices, budget)
-  let best = null
-  for (const d of C.decisionsFor(stationId)) {
-    const current = pickedOption(d.id, choices)
-    for (const option of d.options) {
-      if (option.id === current.id) continue
-      const alt = boardFor(stationId, { ...choices, [d.id]: option.id }, budget)
-      const rank = (alt.inZone ? 1000 : 0) + alt.fit
-      if (alt.fit > now.fit && (!best || rank > best.rank)) best = { decision: d, current, option, board: alt, rank }
-    }
-  }
-  return best ? { ...best, gain: best.board.fit - now.fit } : null
-}
+/** "Route to the data centre: Private cross-connect instead of Public internet", for every dial a better setup changes. */
+export const changeText = (better) => better.changes.map((c) => `${c.decision.name}: ${c.to.name} instead of ${c.from.name}`).join("; ")
 
 /** 2–3 suggestions: each names the dial, the better setting and why, and quotes the provider's role. */
 export function suggestionsFor(team, stationIds = C.STATIONS.map((s) => s.id), budget = C.DEFAULT_BUDGET) {
-  const choices = choicesOf(team)
   const tips = []
   for (const id of stationIds) {
     const station = stationOf(id)
-    const own = boardFor(id, choices, budget)
-    const approved = isApproved(team, id)
-    if (!approved && own.inZone) {
-      const story = tableStory(team, id)
-      const why = story.status === "rejected" ? "rejected by the SA and not re-pitched in time" : "not approved"
-      tips.push({ station: id, decision: null, better: null, gain: 100, text: `${station.name}: your board was in the zone (${own.seconds.toFixed(2)} s per lap, FIT ${own.fit}) but ${why}, so it raced on the customer's existing setup and found 0.00 s. Lock your three choices and call the SA earlier.` })
+    const t = tableResult(team, id, budget)
+    if (!t.finished) {
+      tips.push({ station: id, decision: null, better: null, gain: 1, text: `${station.name}: ${t.locked ? `only ${t.locked} of ${t.of} choices were locked` : "not played"}, so it stayed on the standard setup and found 0.00 s. A finished table in the zone finds 0.25 s or more.` })
       continue
     }
-    const change = bestChange(id, choices, budget)
-    if (!change) continue
-    if (own.inZone && change.gain < 3) continue
-    const prefix = approved ? "" : "Not approved, so it raced on the customer's existing setup. "
+    const better = betterSetup(id, team.choices, budget)
+    if (!better || (t.inZone && better.gain < 0.02)) continue
+    const first = better.changes[0]
     tips.push({
       station: id,
-      decision: change.decision.id,
-      better: change.option.id,
-      gain: change.gain + (approved ? 0 : 20) + (own.inZone ? 0 : 30),
-      text: `${station.name} · ${change.decision.name}: ${change.option.name} instead of ${change.current.name} (${own.seconds.toFixed(2)} → ${change.board.seconds.toFixed(2)} s per lap, FIT ${own.fit} → ${change.board.fit}). ${prefix}${change.decision.why} How a provider helps: ${change.decision.how}`,
+      decision: first.decision.id,
+      better: first.to.id,
+      gain: better.gain + (t.inZone ? 0 : 0.5),
+      text: `${station.name} · ${changeText(better)} (${t.board.seconds.toFixed(2)} → ${better.board.seconds.toFixed(2)} s per lap, FIT ${t.fit} → ${better.board.fit}). ${first.decision.why} How a provider helps: ${first.decision.how}`,
     })
   }
   tips.sort((a, b) => b.gain - a.gain)
   const out = tips.slice(0, 3)
-  if (out.length < 2) out.push({ station: null, decision: null, better: null, gain: 0, text: "Call the SA earlier: a rejection costs time, and the SA may be busy with another team." })
-  if (out.length < 2) out.push({ station: null, decision: null, better: null, gain: 0, text: "Every board was in the zone: next time, look for the setting that leaves the most budget spare." })
+  if (out.length < 2) out.push({ station: null, decision: null, better: null, gain: 0, text: "Make your case to each Solutions Architect: an in-zone table can earn an upgrade worth 1–2%." })
+  if (out.length < 2) out.push({ station: null, decision: null, better: null, gain: 0, text: "Every table was in the zone: next time, look for the setting that leaves the most budget spare." })
   return out
 }
 
@@ -92,21 +64,21 @@ const GOOD_INCIDENT = {
   node: "4-hour support had a failed node back before the race.",
 }
 
-/** The lessons achieved: every approved board in the zone, then good moments from the race. */
+/** The lessons achieved: every finished table in the zone, upgrades, then good moments from the race. */
 export function positivesFor(team, row, race, stationIds = C.STATIONS.map((s) => s.id), budget = C.DEFAULT_BUDGET) {
-  const choices = choicesOf(team)
   const out = []
-  const lessons = stationIds.map((id) => ({ id, board: boardFor(id, choices, budget) })).filter((x) => isApproved(team, x.id) && x.board.inZone).sort((a, b) => b.board.fit - a.board.fit)
-  for (const { id, board } of lessons.slice(0, 3)) out.push(`${stationOf(id).name} in the zone (${board.seconds.toFixed(2)} s per lap, FIT ${board.fit}): ${stationOf(id).lesson.why}`)
+  const tables = stationIds.map((id) => tableResult(team, id, budget))
+  const lessons = tables.filter((t) => t.inZone).sort((a, b) => b.fit - a.fit)
+  for (const t of lessons.slice(0, 3)) out.push(`${stationOf(t.station).name} in the zone (${t.seconds.toFixed(2)} s per lap, FIT ${t.fit}): ${stationOf(t.station).lesson.why}`)
+  const upgraded = tables.filter((t) => t.upgrade)
+  if (out.length < 3 && upgraded.length) out.push(`${stationOf(upgraded[0].station).name}: you made your case and your SA added ${C.upgradeLabel(upgraded[0].upgrade)}.`)
   for (const inc of row?.incidents || []) {
     if (out.length >= 3) break
     const text = inc.good ? GOOD_INCIDENT[inc.id] : null
     if (text && !out.includes(text)) out.push(text)
   }
-  const approved = stationIds.filter((id) => isApproved(team, id))
-  const recovered = approved.filter((id) => (Number(team?.attempts?.[id]) || 0) > 1)
-  if (out.length < 3 && recovered.length) out.push(`${stationOf(recovered[0]).name}: rejected, adjusted and approved on the ${attemptWord(team.attempts[recovered[0]])}.`)
-  if (out.length < 2 && approved.length) out.push(`${approved.length} of ${stationIds.length} boards approved by their Solutions Architects.`)
+  const done = tables.filter((t) => t.finished).length
+  if (out.length < 2 && done) out.push(`${done} of ${stationIds.length} tables finished.`)
   if (out.length < 3 && row?.underSC) out.push("Your pit wall reacted to the Safety Car and pitted cheaply.")
   if (out.length < 3 && row && !row.caught.length) out.push("A clean FIA audit: no penalty points.")
   if (out.length < 2 && row?.position && row.position < row.grid) out.push(`Gained ${row.grid - row.position} place${row.grid - row.position === 1 ? "" : "s"} from the grid.`)
@@ -120,14 +92,12 @@ export function incidentsFor(teamId, race) {
   return (race?.events || []).filter((e) => e.team === teamId && ["bad", "good", "penalty"].includes(e.kind)).map((e) => ({ lap: e.lap, kind: e.kind, text: e.text, lesson: e.lesson || null, station: e.station || null }))
 }
 
-/** The board the race used for each table: the approved one, or the customer's existing setup. */
+/** The board the race used for each table: the team's own once finished, otherwise the standard setup. */
 export function racedBoards(team, stationIds = C.STATIONS.map((s) => s.id), budget = C.DEFAULT_BUDGET) {
-  const choices = choicesOf(team)
   return stationIds.map((id) => {
-    const approved = isApproved(team, id)
-    const board = boardFor(id, approved ? choices : C.BASELINE_CHOICES, budget)
-    const story = tableStory(team, id)
-    return { station: id, name: stationOf(id).name, color: stationOf(id).color, approved, choices: board.choices, board, seconds: board.seconds, allowed: board.allowed, fit: board.fit, status: board.status, inZone: board.inZone, raced: approved ? "approved" : "today", attempts: story.attempts, story: story.text, targets: board.targets.map((t) => ({ name: t.name, display: t.display, ok: t.ok })) }
+    const t = tableResult(team, id, budget)
+    const board = t.board || boardFor(id, C.BASELINE_CHOICES, budget)
+    return { station: id, name: stationOf(id).name, color: stationOf(id).color, finished: t.finished, choices: board.choices, board, seconds: t.seconds, allowed: board.allowed, fit: board.fit, status: board.status, inZone: t.inZone, upgrade: t.upgrade, raced: t.finished ? "finished" : "standard", story: tableStory(team, id, budget).text, targets: board.targets.map((x) => ({ name: x.name, display: x.display, ok: x.ok })) }
   })
 }
 
@@ -141,10 +111,29 @@ export function readoutFor(team, race, stationIds = C.STATIONS.map((s) => s.id),
   return {
     team: { id: team.id, name: team.name, color: team.color },
     summary: `You found ${seconds.toFixed(2)} s per lap; the race said ${said}.`,
-    result: { seconds, position: row?.position ?? null, of: race.results.length, championship: champ || null, points: row?.score ?? 0, racePoints: row?.racePoints ?? 0, tablePoints: row?.pitch ?? 0, penaltyPoints: row?.penaltyPoints ?? 0 },
+    result: { seconds, position: row?.position ?? null, of: race.results.length, championship: champ || null, points: row?.score ?? 0, racePoints: row?.racePoints ?? 0, tablePoints: row?.pitch ?? 0, penaltyPoints: row?.penaltyPoints ?? 0, finished: boards.filter((b) => b.finished).length },
     boards,
     wentWell: positivesFor(team, row, race, stationIds, budget),
     couldDo: suggestionsFor(team, stationIds, budget),
     incidents: incidentsFor(team.id, race),
   }
+}
+
+/**
+ * "What we learned": the four principles, each with how the room did ("6 of 9 teams finished in
+ * the zone") and how many upgrades the Solutions Architect handed out.
+ */
+export function learnedFor(state) {
+  const ids = state?.settings?.stations || C.STATIONS.map((s) => s.id)
+  const budget = state?.settings?.budget || C.DEFAULT_BUDGET
+  const teams = state?.teams || []
+  return ids.map((id) => {
+    const station = stationOf(id)
+    const results = teams.map((team) => tableResult(team, id, budget))
+    const finished = results.filter((t) => t.finished).length
+    const inZone = results.filter((t) => t.inZone).length
+    const upgrades = results.filter((t) => t.upgrade).length
+    const room = !teams.length ? "No teams played." : !finished ? "No team finished this table." : `${inZone} of ${finished} team${finished === 1 ? "" : "s"} finished in the zone${finished < teams.length ? ` (${teams.length - finished} did not finish it)` : ""}.`
+    return { station: id, name: station.name, color: station.color, why: station.lesson.why, provider: station.lesson.provider, teams: teams.length, finished, inZone, upgrades, room }
+  })
 }

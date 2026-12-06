@@ -9,8 +9,8 @@
  */
 
 export const PHASES = [
-  { id: "open", name: "Open session", idle: "No timer", line: "Add your team at any table, read the brief, lock your three choices (one tap each) and pitch to your Solutions Architect." },
-  { id: "play", name: "Play", idle: "--:--", line: "Read the brief, lock your three choices (one tap each) and pitch to your Solutions Architect." },
+  { id: "open", name: "Open session", idle: "No timer", line: "Add your team at any table, read the mission card and make your three choices. Each one locks the moment you tap it." },
+  { id: "play", name: "Play", idle: "--:--", line: "Read the mission card and make your three choices. Each one locks the moment you tap it." },
   { id: "paused", name: "Paused", idle: "--:--", line: "The timer is paused. Tables stay open." },
   { id: "ended", name: "Time is up", idle: "TIME", line: "Time is up: every table is locked. The race is next." },
   { id: "race", name: "Race", idle: "RACE", line: "The Austin Grand Prix: 56 laps in 30 seconds." },
@@ -37,5 +37,5 @@ export function phaseRemainingMs(state, offset = 0, now = Date.now()) {
   return NaN
 }
 
-/** True when teams may join and change choices at all (tables add their own brief and lock rules). */
+/** True when teams may join and make choices at all (a locked dial and a finished table stay closed). */
 export const playOpen = (state) => ["open", "play", "paused"].includes(phaseOf(state))

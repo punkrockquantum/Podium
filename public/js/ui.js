@@ -168,40 +168,40 @@ export const INSTRUCTIONS = {
   team: {
     title: "Teams",
     steps: [
-      "Open any table on its iPad. First time: type your team name and tap Add your team. At every other table, tap your team in the list. Move between the four tables freely.",
-      "1 · Brief: read the whole brief together. It holds the targets, the rules, both cost caps and what every setting does. Then tap “I've read the brief. Take me to the decisions.” (it unlocks once you reach the end, or after 30 seconds).",
-      "2 · Tune: each choice locks the moment you tap it. There is no undo and no confirmation, so decide as a team first. The scene, the gauges, the cap bars and the seconds found per lap update at once, so you see the consequence.",
-      "The counter shows Locked 1 of 3. When all three are locked the table locks itself and the only step left is Call the Solutions Architect.",
-      "3 · Pitch: wait for the SA (they may be busy with another team), then pitch for 30 seconds: why each choice helps the customer and how a provider helps.",
-      "Approved: this table counts in the race. Rejected: the SA's reason is shown, all three dials reopen with your last picks shown as “last time” ghosts, and you choose again and call the SA again. That takes time.",
-      "Over a cap or breaking an FIA rule is not allowed: 0.00 s counts. FIT 80+ means in the zone.",
-      "There is no timer unless the host starts one. When the race runs (or a timer reaches zero), any table not approved, including one still adjusting after a rejection, races on today's setup. After the race, open your readout: seconds found, attempts, lessons and what to do differently.",
+      "Open any table on its iPad. First time: type your team name and tap Add your team. After that, tap your team in the list. Your team hub shows the four tables, your seconds found and your position.",
+      "Read the mission card: the problem, the targets and the caps. Need a hint? opens the full brief if you want every figure; it is optional.",
+      "Three choices, one tap each. Each choice locks the moment you tap it and you get one go, so decide as a team first. The scene, the gauges and the cap bars move with every lock.",
+      "The third tap gives your result at once: seconds found per lap, each target hit or missed, what would have found more time, and the principle behind the table.",
+      "In the zone? Make your case to your Solutions Architect in person: a strong argument can earn one upgrade worth 1–2%.",
+      "Tap Next table and finish as many tables as you can. A table you do not finish stays on the standard setup and finds 0.00 s. Over a cap or breaking an FIA rule is not allowed and finds nothing either.",
+      "At the end the host runs the race on the seconds every team found, then every team gets a readout.",
     ],
   },
   architect: {
     title: "Solutions Architects (SA)",
     steps: [
-      "On the host screen enter the host PIN, pick your table under Solutions Architects and tap Open my table. You are Available at once.",
-      "Tap a team in the queue: you see its board exactly as the team locked it, which attempt this is, and the table's brief.",
-      "Start pitch: 30 seconds. Ask why each choice helps the customer and how a provider helps.",
-      "Approve, or Reject with a short reason the team will see. Rejecting reopens that team's three dials at your table only; they choose again and call you again.",
+      "On your own phone or laptop (never a team iPad) open the host page, enter the host PIN, pick your table and tap Open my table.",
+      "You see every team that has finished your table: its three choices, FIT, seconds found and whether it is in the zone. Nothing waits for you: a table counts the moment its third choice locks.",
+      "Talk the result through with the team. The question on their screen is a good start.",
+      "In the zone and well argued? Tap Add upgrade and pick one feature. One upgrade per team per table: it adds 1–2% and cannot be removed.",
+      "A table that is not in the zone shows why (the missed target or the breach) and cannot be upgraded.",
     ],
   },
   host: {
     title: "Session host",
     steps: [
       "Nothing to set up: the game is open the moment a page is open. Teams add themselves on the table iPads, and the budget level is Standard unless you change it before the first lock.",
-      "The timer is optional. Start timer (35 minutes unless you change it), Pause, add or remove minutes, or Reset timer to go back to no timer. When a timer reaches zero every table locks; Start timer or Reset timer reopens play.",
-      "Watch the approvals grid: locks, attempts, pitches, seconds found and FIT. Rename or remove a team to fix a typo, and use Act as SA to run any table's queue.",
+      "The timer is optional. Start timer (40 minutes unless you change it), Pause, add or remove minutes, or Reset timer to go back to no timer. When a timer reaches zero every table locks; Start timer or Reset timer reopens play.",
+      "Watch the progress grid: each team against each table is not started, 1 of 3, 2 of 3 or done with its seconds, FIT and any upgrade. Rename or remove a team to fix a typo. Upgrades lets you add a Solutions Architect's upgrade at any table.",
       "Run race at any time, then Show readouts. Clear the race reopens play. Restart the experience empties the game for the next group.",
     ],
   },
   projector: {
     title: "Projector",
     steps: [
-      "Shows the lap-time ladder as teams add themselves: each team's car moves right as its approved seconds land. A countdown shows only while a timer is running.",
+      "Shows the lap-time ladder as teams add themselves: a car moves right the moment its team finishes a table, and the ticker shows the latest results. A countdown shows only while a timer is running.",
       "Run race needs the race password, which is the host PIN. The race plays in 30 seconds, then the podium.",
-      "Readouts cycle through every team; tap a team to hold it on screen.",
+      "Readouts cycle through every team and What we learned; tap one to hold it on screen.",
     ],
   },
 }
@@ -245,50 +245,42 @@ export const WORDS = {
   noTimer: "No timer",
   hostPin: "Host PIN",
   switchTeam: "Switch team",
-  startTuning: "Start tuning",
-  problem: "Problem",
+  teamHub: "Team hub",
+  mission: "Mission",
   scenario: "Scenario",
-  tune: "Tune",
   secondsFound: "Seconds found per lap",
   fit: "FIT",
   inZone: "In the zone",
+  close: "Close",
+  offTarget: "Off target",
+  notAllowed: "Not allowed",
   overCap: "Over the cap",
-  today: "Today's setup",
-  todaySetup: "Today's setup",
+  standardSetup: "The standard setup",
   howProviderHelps: "How a provider helps",
-  learned: "What you just learned",
-  brief: "Brief",
-  readBrief: "I've read the brief. Take me to the decisions.",
-  briefGateHint: "Unlocks when you reach the end of the brief, or after 30 seconds.",
-  goToDecisions: "Go to the decisions",
-  oneShot: "Each choice locks the moment you tap it. Decide as a team first.",
+  principle: "The principle",
+  oneShot: "Each choice locks the moment you tap it. You get one go.",
   tapToLock: "Tap once to lock",
-  hintWaits: "The brief has every figure you need. The board's own advice appears once all three are locked.",
+  hintWaits: "The board's own advice appears once all three are locked.",
   locked: "Locked",
   lockedCount: (n, of = 3) => `Locked ${n} of ${of}`,
   allLocked: "All three locked",
-  lastTime: "last time",
-  goToPitch: "Go to Pitch",
-  goToTune: "Go to Tune",
+  needHint: "Need a hint?",
+  nextTable: "Next table",
+  foundMore: "What would have found more time",
+  winningSetup: "Nothing: that is a winning setup.",
+  talkItThrough: "Talk it through with your Solutions Architect",
+  makeYourCase: "In the zone: make your case to your Solutions Architect for an upgrade",
+  addUpgrade: "Add upgrade",
   solutionsArchitect: "Solutions Architect",
   sa: "SA",
-  callArchitect: "Call the Solutions Architect",
-  architectFree: "Your Solutions Architect is free: go and pitch now",
-  queuePosition: (n) => `Queue position ${n}: your Solutions Architect will call you`,
-  rejected: (reason) => `Rejected: ${reason || "no reason given"}. Adjust your choices and call the SA again. This takes time and the SA may be busy.`,
-  attempt: (n) => `Attempt ${n}`,
+  notStarted: "Not started",
+  done: "Done",
+  finished: "Finished",
+  notPlayed: "Not played",
   returnHome: "Return to home",
   instructions: "Instructions",
-  startPitch: "Start pitch",
-  approve: "Approve",
-  reject: "Reject",
-  waitingForArchitect: "Waiting for the SA",
-  pitching: "Pitching",
-  approved: "Approved",
   runRace: "Run race",
   racePassword: "Race password",
-  readTheBrief: "Read the brief",
-  screenshot: "Take a screenshot now",
 }
 
 /** Primary (one per screen), secondary (default), go (positive) or danger buttons, all the same size. */
@@ -317,13 +309,6 @@ export function meter(label, value, max, text, tone = "") {
 
 export function teamChip(team) {
   return el("span", { class: "team-chip" }, el("i", { style: `background:${team.color}` }), team.name)
-}
-
-/** The fixed three-step tab bar used on every table. Tune and Pitch stay disabled until the brief is read. */
-export const STATION_TABS = [["brief", "1 · Brief"], ["tune", "2 · Tune"], ["pitch", "3 · Pitch"]]
-export function tabBar(active, onSelect, { disabled = [] } = {}) {
-  return el("nav", { class: "tabs", role: "tablist" }, STATION_TABS.map(([id, label]) =>
-    el("button", { class: `tab${id === active ? " active" : ""}`, "data-tab": id, role: "tab", "aria-selected": String(id === active), disabled: disabled.includes(id), title: disabled.includes(id) ? "Read the brief first" : undefined, onclick: () => onSelect(id) }, label)))
 }
 
 /**
