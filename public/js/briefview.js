@@ -1,7 +1,4 @@
-/**
- * Renders a table's brief (briefs.js) for the iPad, the SA's screen and demo mode. With `withEnd`
- * it appends the #briefEnd sentinel the brief gate watches: reaching it opens "I've read the brief".
- */
+/** Renders a table's brief (briefs.js): the optional reading behind "Need a hint?" on the table, and the SA's reference. */
 import * as C from "./catalog.js"
 import { briefFor } from "./briefs.js"
 import { el } from "./ui.js"
@@ -9,13 +6,13 @@ import { el } from "./ui.js"
 const list = (items) => el("ul", {}, items.map((text) => el("li", {}, text)))
 const section = (title, ...body) => el("section", { class: "brief-section" }, el("h3", {}, title), ...body)
 
-export function briefView(stationId, { withEnd = false, compact = false } = {}) {
+export function briefView(stationId, { compact = false } = {}) {
   const station = C.byId(C.STATIONS, stationId)
   const b = briefFor(stationId)
   if (!station || !b) return el("div", { class: "brief" }, el("p", { class: "muted" }, "There is no brief for this table."))
   return el("article", { class: `brief${compact ? " compact" : ""}`, "data-station": stationId },
     el("header", { class: "brief-head" },
-      el("span", { class: "problem-tag" }, `Brief · ${station.name}`),
+      el("span", { class: "problem-tag" }, `Hint · ${station.name}`),
       el("h2", {}, b.title),
       el("p", { class: "brief-problem" }, station.problem)),
     section("The situation", b.situation.map((p) => el("p", {}, p))),
@@ -25,8 +22,7 @@ export function briefView(stationId, { withEnd = false, compact = false } = {}) 
       el("h4", {}, `${i + 1}. ${d.name}`),
       el("p", {}, d.what),
       list(d.settings),
-      el("p", { class: "brief-balance" }, el("b", {}, "The balance: "), d.balance)))),
+      el("p", { class: "brief-balance" }, el("b", {}, "The trade-off: "), d.tradeOff)))),
     section("How a provider helps", b.provider.map((p) => el("p", {}, p))),
-    section("Words to know", el("dl", { class: "brief-words" }, b.words.flatMap((x) => [el("dt", {}, x.term), el("dd", {}, x.gloss)]))),
-    withEnd ? el("div", { id: "briefEnd", class: "brief-end" }, el("p", { class: "small muted" }, "That is the whole brief. Decide as a team, then open the decisions below.")) : null)
+    section("Words to know", el("dl", { class: "brief-words" }, b.words.flatMap((x) => [el("dt", {}, x.term), el("dd", {}, x.gloss)]))))
 }
