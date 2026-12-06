@@ -447,10 +447,9 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
    * clock whenever it is missing, so a restart (or a cloud host putting the game to sleep)
    * mid-race changes nothing about how the race is classified.
    */
-  let live = { key: "", reports: new Map(), lines: new Map() }
+  let live = { race: null, reports: new Map(), lines: new Map() }
   const liveRace = () => {
-    const key = state.race ? `${state.id}:${state.race.startsAt}` : ""
-    if (live.key !== key) live = { key, reports: new Map(), lines: new Map() }
+    if (live.race !== state.race) live = { race: state.race, reports: new Map(), lines: new Map() }
     return live
   }
   /** Work out up to `budget` of the autopilot runs still missing; true once every car has one. */

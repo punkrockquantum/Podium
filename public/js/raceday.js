@@ -55,6 +55,7 @@ const gridDist = (g) => -g.slot * GRID_GAP_M
  */
 export function carAt(g, line, live, t) {
   if (live && live.ft !== null && live.ft !== undefined) return { id: g.id, d: RACE_M, v: 0, f: live.ft, m: "d" }
+  if (t <= 0) return { id: g.id, d: gridDist(g), v: 0, f: null, m: "a" }
   if (live && t - live.at <= DROP_S) return { id: g.id, d: Math.min(RACE_M, live.d), v: live.v, f: null, m: "d", at: live.at }
   if (!line) return { id: g.id, d: live ? live.d : gridDist(g), v: 0, f: null, m: "a" }
   /* The autopilot: from the start, or from where the driver's reports stopped. */
