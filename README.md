@@ -450,7 +450,8 @@ decide for themselves when they have done as many tables as they can. When the h
 any team that has not entered is entered with the car it has, so nobody is left out.
 
 **Driving.** One driver per team, on `/drive.html`: from **Drive** on the hub's iPad, or on a phone
-by typing the address and tapping the team. **Take the wheel** claims the car's seat for that device
+by scanning the QR code on the hub or the projector (or typing the address shown beside it) and
+tapping the team. The QR code is drawn by a small encoder of our own (`public/js/qr.js`), no library. **Take the wheel** claims the car's seat for that device
 (a random token kept in that browser; other devices for that team watch). The driver can give the
 seat up before the start, and the host can free it. While waiting, the driver can **practise**.
 
@@ -664,6 +665,7 @@ public/js/physics.js     the race's physics: one pure fixed-step simulation (the
 public/js/raceday.js     the grid, the official view of each car, the checks on a driver's reports, the classification
 public/js/drive.js       the driver's page: one control, the canvas, the braking cue, the reports
 public/js/carview.js     the car's four attributes as bars (hub, driver, projector, readout)
+public/js/qr.js          a small QR code encoder for the driver's address (byte mode, level L, versions 1–5)
 public/js/report.js      the podium, each team's readout and What we learned
 public/js/host.js, raceview.js, readoutview.js, podium.js, cota.js, ui.js
 scripts/                 macOS service and tunnel helpers
@@ -758,6 +760,8 @@ The suites (`node:test`, no dependencies) cover:
   touching the saved game), a driver's reports and finish, a live snapshot lost mid-race, clearing
   the race, rate limiting, persistence, migration of older saves (from a fixture written by the
   server before the simplification), a damaged save, and static-file safety.
+- **QR:** the Reed–Solomon codewords against a published example, the symbol's fixed patterns, and
+  a small decoder that reads every size of symbol back.
 - **UX:** one vocabulary (Mission, Seconds found per lap, FIT, In the zone, the standard setup…),
   scene labels of 8 words or fewer across every dial combination, no retired product names, no tiers
   or old score bands, dead modules removed, the phases, the landing page, the driver's page (one

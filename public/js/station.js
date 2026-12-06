@@ -12,7 +12,7 @@ import { lockedDials, tableResult, standings, betterSetup, millions } from "/js/
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
-import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
+import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, qrImage, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
 
 installErrorLogging("table")
 
@@ -316,7 +316,9 @@ function start() {
       el("p", {}, seat ? "Your car has a driver. The host starts the race when the room is ready." : "One of you drives: tap Drive here, or use a phone. With no driver, the autopilot races your car."),
       carBars(car),
       el("div", { class: "actions" }, driveLink(team, WORDS.drive)),
-      el("p", { class: "drive-address", id: "driveAddress" }, "On a phone: open ", el("b", {}, `${location.host}/drive.html`), " and tap your team."))
+      el("div", { class: "drive-phone" },
+        qrImage(`${location.origin}/drive.html?team=${encodeURIComponent(team.id)}`, "QR code: drive this car on a phone"),
+        el("p", { class: "drive-address", id: "driveAddress" }, "Or drive on a phone: scan this, or open ", el("b", {}, `${location.host}/drive.html`), " and tap your team.")))
     if (!s.done) return null
     return el("div", { class: "hub-race", id: "enterRace" },
       el("h3", {}, "Your car so far"),

@@ -1,4 +1,5 @@
 /** Small DOM, format and API helpers shared by every screen. */
+import { qrMatrix, qrPath } from "./qr.js"
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -188,7 +189,7 @@ export const INSTRUCTIONS = {
   driver: {
     title: "Drivers",
     steps: [
-      "One driver per team. Open Drive from your team hub, or type the address shown on the projector on your phone and tap your team, then Take the wheel. The first device to take the seat holds it.",
+      "One driver per team. Open Drive from your team hub, or on a phone scan the QR code on the hub or the projector (or type the address shown there) and tap your team, then Take the wheel. The first device to take the seat holds it.",
       "One control: hold anywhere on the screen (or hold Space) to accelerate, release to brake. The car steers itself.",
       "Every corner has a speed, set by your car's aero grip. Arrive too fast and the car runs wide and loses time. When the pit wall says LIFT, let go: the red band on the road is where to brake.",
       "Practise while you wait. The race is three laps from five red lights: the grid is the ladder, so most seconds found starts on pole.",
@@ -314,6 +315,21 @@ export function button(label, onclick, { kind = "secondary", disabled = false, s
 /** The one banner for locked, time-up, not-in-play and reconnecting states. */
 export function stateBanner(text, tone = "warn") {
   return text ? el("div", { class: `state-banner ${tone}`, role: "status" }, text) : null
+}
+
+/** A QR code for an address, as an SVG a phone camera can read; null when the address is too long to encode. */
+export function qrImage(text, label = "QR code") {
+  const matrix = qrMatrix(text)
+  if (!matrix) return null
+  const { d, side } = qrPath(matrix)
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+  svg.setAttribute("viewBox", `0 0 ${side} ${side}`)
+  svg.setAttribute("class", "qr")
+  svg.setAttribute("role", "img")
+  svg.setAttribute("aria-label", label)
+  svg.setAttribute("shape-rendering", "crispEdges")
+  svg.innerHTML = `<rect width="${side}" height="${side}" fill="#fff"/><path d="${d}" fill="#000"/>`
+  return svg
 }
 
 export function teamChip(team) {

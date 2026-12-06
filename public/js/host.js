@@ -11,6 +11,7 @@ import { carFor } from "/js/car.js"
 import { miniBars } from "/js/carview.js"
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { briefView } from "/js/briefview.js"
+import { raceTime } from "/js/report.js"
 import { el, clock, post, login, logout, session, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, button, teamChip, WORDS, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
 
 installErrorLogging("host")
@@ -145,7 +146,6 @@ function renderTimer() {
     controls.length ? el("div", { class: "row timer-controls" }, controls) : null)
 }
 
-const raceTime = (seconds) => (seconds === null ? "did not finish" : `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0")}`)
 const clearRace = async () => (await confirmDialog("Clear the race? Its result is discarded, the grid is released and play reopens with no timer.", "Clear the race")) && act("/api/host/unrace", {}, "Race cleared: play is open")
 
 /**

@@ -448,6 +448,7 @@ test("the race: enter from the hub → take the wheel on a phone → practise �
     assert.equal(await count(hub, "#onGrid .attr"), 4)
     assert.equal(await count(hub, "#enterRaceBtn, #hubNextBtn"), 0, "no more tables to start")
     assert.ok((await text(hub, "#driveAddress")).includes("/drive.html"), "the address for a phone")
+    assert.equal(await count(hub, "#onGrid svg.qr path"), 1, "and a QR code to scan instead of typing it")
     assert.ok((await stateNow()).teams[0].entered, "the server has the entry")
     assert.equal((await post("/api/teams/t1/choices", { station: "oem", choices: { vendor: "tier1" } })).status, 409, "and refuses further choices for that team")
     await hub.click('.hub-tile[data-station="oem"]')
@@ -500,6 +501,7 @@ test("the race: enter from the hub → take the wheel on a phone → practise �
     assert.ok((await text(projector, '#gridChips [data-team="t1"]')).includes("On the grid · driver ready"))
     assert.ok((await text(projector, '#gridChips [data-team="t2"]')).includes("Still at the tables"))
     assert.ok((await text(projector, "#driveAddress")).includes("/drive.html"))
+    assert.equal(await count(projector, ".drive-phone svg.qr path"), 1, "the projector carries the QR code too")
 
     /* The host starts the race: everyone is entered, and the lights come on everywhere. */
     await host.goto(`${base}/host.html`)
@@ -545,8 +547,13 @@ test("the race: enter from the hub → take the wheel on a phone → practise �
     app.getState().race.startsAt -= 84_000
     app.getState().version += 1
     await phone.waitFor(`document.getElementById("hudLap").textContent === "Lap 3/3"`, 15_000, "the driver's car on its last lap")
-    cars = (await live()).cars
-    assert.ok(cars.every((c) => c.d > 3000 && c.f === null), "every car is on its last lap")
+    /* The driver's next report (four a second) carries the car's new place to the server. */
+    for (let tries = 0; tries < 40; tries++) {
+      cars = (await live()).cars
+      if (cars.every((c) => c.d > 3000)) break
+      await sleep(100)
+    }
+    assert.ok(cars.every((c) => c.d > 3000 && c.f === null), `every car is on its last lap: ${JSON.stringify(cars)}`)
     assert.equal(cars.find((c) => c.id === "t1").m, "d", "and the driver still has the car")
     await projector.waitFor(`document.getElementById("raceLap").textContent === "Lap 3 / 3"`, 8000, "the projector's lap counter")
 

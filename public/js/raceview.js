@@ -17,7 +17,7 @@ import { runningOrder, LIGHTS, RACE_POINT_MULT } from "/js/raceday.js"
 import { CAR_PATH, CAR_VIEWBOX } from "/js/scene.js"
 import { phaseOf, phaseInfo, phaseRemainingMs, playOpen } from "/js/session.js"
 import { COTA_PATH_D, COTA_VIEWBOX, COTA_TURNS } from "/js/cota.js"
-import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, button, confirmDialog, patchSlot, setText, WORDS } from "/js/ui.js"
+import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, button, confirmDialog, patchSlot, setText, qrImage, WORDS } from "/js/ui.js"
 
 installErrorLogging("race")
 
@@ -203,7 +203,9 @@ function updateGrid(rows) {
         el("b", {}, `P${r.position} ${r.team.name}`), miniBars(carFor(r.team, state.settings.budget, state.settings.stations).values),
         el("span", {}, r.team.entered ? (seat ? "On the grid · driver ready" : "On the grid · no driver yet") : seat ? "Driver ready · not entered yet" : "Still at the tables"))
     })),
-    el("p", { class: "drive-address", id: "driveAddress" }, "Drivers, one per team: open ", el("b", {}, `${location.host}/drive.html`), " on a phone and tap your team, or tap Drive on your team hub."),
+    el("div", { class: "drive-phone" },
+      qrImage(`${location.origin}/drive.html`, "QR code: the driver's page"),
+      el("p", { class: "drive-address", id: "driveAddress" }, "Drivers, one per team: scan this with a phone, or open ", el("b", {}, `${location.host}/drive.html`), ", and tap your team. Or tap Drive on your team hub.")),
   ])
 }
 
