@@ -163,10 +163,25 @@ function fixFor(stationId, choices, budgetId, solved) {
   return best ? { decision: best.decision.id, option: best.option.id, as: best.option.as, fit: best.core.fit } : null
 }
 
+/**
+ * Every board ever asked for, by table, budget level and the table's three settings: at most
+ * 4 × 3 × 27. A board is a pure function of those, so it is worked out once and shared; callers
+ * read boards and never change them. This keeps a request light on the server (a cloud host
+ * allows a few milliseconds each) and a poll light on an iPad.
+ */
+const BOARDS = new Map()
+
 /** One table's full board: gauges, cap bars, FIA chips, FIT, one sentence and one hint. */
 export function boardFor(stationId, choices, budgetId = C.DEFAULT_BUDGET) {
-  const station = C.byId(C.STATIONS, stationId)
   const full = choicesOf({ choices })
+  const key = `${stationId}|${C.budgetFor(budgetId).id}|${C.decisionsFor(stationId).map((d) => full[d.id]).join("|")}`
+  let board = BOARDS.get(key)
+  if (!board) BOARDS.set(key, (board = buildBoard(stationId, full, budgetId)))
+  return board
+}
+
+function buildBoard(stationId, full, budgetId) {
+  const station = C.byId(C.STATIONS, stationId)
   const core = scoreCore(stationId, full, budgetId)
   const today = scoreCore(stationId, C.BASELINE_CHOICES, budgetId)
   const targets = core.targets.map((t, i) => ({ ...t, today: today.targets[i].value, todayDisplay: today.targets[i].display }))
