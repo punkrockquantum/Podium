@@ -1,0 +1,21 @@
+// Podium on Cloudflare: one Worker, static assets from public/, and one SQLite-backed Durable Object
+// that holds the game. Deploy with `npm run deploy:cloud` (HOSTING.md). No secret, PIN or account id
+// belongs in this file: PINs are set with `wrangler secret put`, the account comes from the login.
+{
+  "name": "podium",
+  "main": "cloud/worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": {
+    // Only public/ is uploaded: no data/, tests or docs.
+    "directory": "./public"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "GAME", "class_name": "PodiumGame" }]
+  },
+  "migrations": [
+    // SQLite-backed: the storage the Workers Free plan supports.
+    { "tag": "v1", "new_sqlite_classes": ["PodiumGame"] }
+  ]
+}

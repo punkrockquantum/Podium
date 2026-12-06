@@ -10,14 +10,16 @@
  *
  * The game needs no setup: it is open for play the moment the server runs. Teams add themselves on
  * a table iPad; the timer is optional and, like the race and every other host control, needs the PIN.
+ *
+ * Importing this file starts nothing and touches no disk: `createApp` builds the game, and only
+ * running it directly (`node server.mjs`) opens a port. A cloud host imports `createApp`, passes its
+ * own `store` and calls `handle` itself (cloud/worker.mjs).
  */
-import { createServer } from "node:http"
-import { spawn } from "node:child_process"
 import { readFile, stat } from "node:fs/promises"
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs"
 import { join, normalize, extname, dirname, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { networkInterfaces } from "node:os"
+import { Buffer } from "node:buffer"
 import { isIP } from "node:net"
 import { randomUUID, timingSafeEqual, createHash } from "node:crypto"
 import { STATIONS, TEAM_COLORS, SESSION, BUDGET_LEVELS, DEFAULT_BUDGET, MAX_TEAMS, TEAM_NAME_MAX, RECENT_MAX, budgetFor, validChoice, decision, upgrade } from "./public/js/catalog.js"
@@ -25,7 +27,8 @@ import { evaluate, effectiveTeam, boardFor, lockedDials, isFinished, standings }
 import { runRace, systemScore } from "./public/js/race.js"
 import { phaseOf, playOpen } from "./public/js/session.js"
 
-const ROOT = dirname(fileURLToPath(import.meta.url))
+/* On a cloud host that bundles this file (a Cloudflare Worker) there is no folder to stand in: nothing below is read from disk there. */
+const ROOT = String(import.meta.url || "").startsWith("file:") ? dirname(fileURLToPath(import.meta.url)) : "."
 const PUBLIC = join(ROOT, "public")
 const MAX_BODY = 64 * 1024
 const STATION_IDS = STATIONS.map((s) => s.id)
@@ -772,7 +775,7 @@ async function serveStatic(pathname, res) {
   }
 }
 
-function lanAddresses() {
+function lanAddresses(networkInterfaces) {
   let ifaces
   try {
     ifaces = networkInterfaces()
@@ -797,6 +800,10 @@ function isDirectRun() {
 }
 
 if (isDirectRun()) {
+  /* Only a server run directly needs a port, a browser and the network: these are loaded here, not on import. */
+  const { createServer } = await import("node:http")
+  const { spawn } = await import("node:child_process")
+  const { networkInterfaces } = await import("node:os")
   const lan = process.argv.includes("--lan")
   const port = Number(process.env.PORT) || 8080
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -845,7 +852,7 @@ if (isDirectRun()) {
     console.log(`[podium] Projector    ${base}/race.html`)
     for (const station of STATIONS) console.log(`[podium] ${station.name.padEnd(28)} ${base}/station.html?station=${station.id}`)
     if (lan) {
-      const ips = lanAddresses()
+      const ips = lanAddresses(networkInterfaces)
       if (!ips.length) {
         console.error(`[podium] No LAN address found (Wi-Fi off, VPN, or this Mac blocked the interface list). iPads cannot join.`)
         console.error(`[podium] On this Mac, use the localhost links above. For the room, join Wi-Fi and run npm run start:lan again.`)
