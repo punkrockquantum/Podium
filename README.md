@@ -481,7 +481,7 @@ background service and the tunnel above keep working as they are.
 | Symptom | Fix |
 | --- | --- |
 | `node: command not found` | Install Node 18+ from [nodejs.org](https://nodejs.org), or use `start.command`, which finds nvm. |
-| Port 8080 in use | `lsof -nP -iTCP:8080 -sTCP:LISTEN`, or `PORT=8090 npm start`. If it is Podium, a second start just opens the browser. |
+| Port 8080 in use | `lsof -nP -iTCP:8080 -sTCP:LISTEN`, or `PORT=8181 npm start`. If it is Podium, a second start just opens the browser. |
 | "Podium needs its server" | An `.html` file was opened from Finder. Use `http://localhost:8080/`. |
 | "Reconnecting to the game server" | The server is restarting. It recovers on its own; choices are re-sent. |
 | An iPad shows no teams | Nobody has added one yet. Type a name under **Add your team** and tap once. |

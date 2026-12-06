@@ -44,7 +44,7 @@ fi
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   echo "Port $PORT is used by another program:"
   lsof -nP -iTCP:"$PORT" -sTCP:LISTEN
-  echo "Stop it, or run: PORT=8090 sh start.command"
+  echo "Stop it, or run: PORT=8181 sh start.command"
   read -r -p "Press Return to close." _
   exit 1
 fi
