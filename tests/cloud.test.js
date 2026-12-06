@@ -18,6 +18,7 @@ import { nodeRequest, respond } from "../cloud/adapter.mjs"
 import { durableStore, STATE_KEY } from "../cloud/store.mjs"
 import { createCloudGame, gameEnv } from "../cloud/game.mjs"
 import { timelineFor } from "../public/js/raceday.js"
+import { carSetup, createCar, step, perfect, RACE_M } from "../public/js/physics.js"
 import { pick } from "./routes.js"
 
 const root = new URL("../", import.meta.url)
@@ -310,6 +311,57 @@ test("a short autopilot race through the adapter: started with the PIN, read liv
   for (let i = 0; i < 3; i++) await get(game, "/api/state")
   assert.deepEqual((await get(game, "/api/state")).json.race.result.classification, done.race.result.classification, "an eviction changes nothing about the result")
   assert.equal((await get(woken, "/api/race/live")).json.done, true)
+})
+
+test("ten drivers through the adapter, all behind one address: every seat taken, every report accepted, every car classified at the time its driver set", async () => {
+  const kv = fakeKv()
+  const game = createCloudGame(kv, PINS)
+  /* A room on one Wi-Fi reaches Cloudflare from one public address: nothing team-side may count that against it. */
+  const send = async (path, body, pin) => json(await game.fetch(request(path, { body, pin, ip: "203.0.113.80" })))
+  const names = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
+  for (const name of names) assert.equal((await send("/api/teams", { name })).status, 201)
+  await finishTable(game, "t3", "compute")
+  await finishTable(game, "t7", "dc")
+  const tokens = {}
+  for (let i = 1; i <= 10; i++) {
+    const seat = await send(`/api/teams/t${i}/seat`, { action: "claim" })
+    assert.equal(seat.status, 200, `seat ${i} of ten from one address`)
+    tokens[`t${i}`] = seat.json.token
+  }
+  const started = await send("/api/host/race", {}, PINS.HOST_PIN)
+  assert.equal(started.json.race.grid.length, 10)
+  const writes = kv.writes
+  const version = started.json.version
+
+  /* Each driver's browser runs its own car with the shared physics (here: the perfect driver) and reports where it is. */
+  const cars = started.json.race.grid.map((g) => ({ g, setup: carSetup(g.car), car: createCar({ slot: g.slot, hold: g.hold }) }))
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  let reports = 0
+  let last
+  for (let t = 2.5; !last?.json.done && t < 140; t += 2.5) {
+    game.app.getState().race.startsAt = Date.now() - Math.round(t * 1000)
+    for (const { g, setup, car } of cars) {
+      if (car.reported) continue
+      while (!car.finished && car.t < t) step(car, setup, perfect(car, setup))
+      last = await send("/api/race/report", { team: g.id, token: tokens[g.id], d: Math.min(car.dist, RACE_M), v: car.finished ? 0 : car.v, ...(car.finished ? { ft: car.finishT } : {}) })
+      assert.equal(last.status, 200, `${g.id} at ${t} s: ${last.json.error || ""}`)
+      car.reported = car.finished
+      reports += 1
+    }
+    if (!last.json.done) assert.ok(last.json.cars.every((c) => c.m === "d"), "every car is its driver's")
+    assert.ok(JSON.stringify(last.json).length < 900, "the live race for a full grid is a few hundred bytes")
+    await pause(65)
+  }
+  assert.ok(reports > 350, `${reports} reports`)
+  const done = (await send("/api/state")).json
+  const rows = done.race.result.classification
+  const expected = cars.map(({ g, car }) => [g.id, Math.round(car.finishT * 1000) / 1000]).sort((a, b) => a[1] - b[1])
+  assert.deepEqual(rows.map((r) => [r.id, r.time]), expected, "ten cars, each at its driver's finishing time, fastest first")
+  assert.ok(rows.every((r) => r.driver === true && r.laps === 3), "all ten were driven to the flag")
+  assert.ok(rows[0].time > 90 && rows[9].time < 115, "a driven race is still about a minute and three quarters")
+  assert.deepEqual([rows[0].id, rows[1].id].sort(), ["t3", "t7"], "the two cars their tables improved are the front two")
+  assert.equal(kv.writes, writes + 1, "four hundred reports, one write: the classification")
+  assert.equal(done.version, version + 1)
 })
 
 /** wrangler.jsonc as an object: JSON with comments. */

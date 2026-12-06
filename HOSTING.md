@@ -247,6 +247,9 @@ Or, without a laptop: Cloudflare dashboard → **Workers & Pages** → **podium*
 - Tell people the PIN in person. It is never shown on a screen, in an address or in a log.
 - Ten wrong PINs from one visitor in five minutes lock that visitor out for five minutes. On
   Cloudflare a visitor is identified by the address Cloudflare itself reports, which cannot be forged.
+  A room on one Wi-Fi usually reaches Cloudflare from a single address, so ten wrong PINs typed in
+  the room lock PIN entry for the whole room for five minutes. Playing, entering the race and
+  driving need no PIN and are not affected.
 
 ## 9. Taking it down
 
@@ -341,7 +344,8 @@ without being rewritten:
   HTTP checks against a running game. `package.json` has no dependencies and there is no lockfile.
 - **Tests** (`tests/cloud.test.js`, plain `node --test`): the adapter against the real Node server,
   the store seam, a simulated eviction on a fake of the object's storage, PINs and the rate limit
-  through the adapter, the Worker's configuration, and that importing `server.mjs` starts nothing.
+  through the adapter, an autopilot race and a race with ten drivers behind one address, the
+  Worker's configuration, and that importing `server.mjs` starts nothing.
 
 Podium cannot go on a plain static host (GitHub Pages, or Cloudflare Pages in its file-serving
 form): those only hand out files, and Podium needs one program that keeps the live game.
