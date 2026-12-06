@@ -69,6 +69,16 @@ export async function post(url, body, withPin = true) {
 }
 
 /**
+ * How much slower to poll when nothing has changed for a while: [quiet for at least this long, times
+ * the normal interval]. A room in play changes every few seconds and polls at full speed; screens
+ * left open before or after a session slow right down, which is what keeps a hosted game inside a
+ * free plan's daily request allowance. A tap on the screen, or any change, is full speed again.
+ */
+const IDLE_STEPS = [[20 * 60_000, 30], [5 * 60_000, 5], [60_000, 2]]
+/** While a timer is counting down the game must notice it reaching zero: never slower than this. */
+const TIMED_MAX = 2
+
+/**
  * Poll the shared state. `onState(state, offsetMs)` runs on every change; offset converts the
  * server clock to this iPad's clock for the countdown.
  */
@@ -79,8 +89,17 @@ export function watchState(onState, intervalMs = 1000) {
   let offset = 0
   let stopped = false
   let timer = null
+  let busy = false
+  let quietSince = Date.now()
+  const pace = () => {
+    const quiet = Date.now() - quietSince
+    const idle = IDLE_STEPS.find(([after]) => quiet >= after)?.[1] || 1
+    const slow = last?.clock?.status === "running" ? Math.min(idle, TIMED_MAX) : idle
+    return Math.min(30_000, intervalMs * Math.max(slow, document.hidden ? 3 : 1))
+  }
   const tick = async () => {
-    if (stopped) return
+    if (stopped || busy) return
+    busy = true
     clearTimeout(timer)
     let changed = false
     try {
@@ -93,6 +112,7 @@ export function watchState(onState, intervalMs = 1000) {
         game = data.id
         last = data
         changed = true
+        quietSince = Date.now()
       }
       document.body.classList.remove("offline")
     } catch {
@@ -105,11 +125,20 @@ export function watchState(onState, intervalMs = 1000) {
         console.error("[podium] could not render the game state", err)
       }
     }
-    timer = setTimeout(tick, document.hidden ? intervalMs * 3 : intervalMs)
+    busy = false
+    timer = setTimeout(tick, pace())
+  }
+  /** Someone is here, or something just happened: poll at full speed again, starting now if the wait was long. */
+  const wake = () => {
+    const slow = pace() > intervalMs
+    quietSince = Date.now()
+    if (slow) tick()
   }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) tick()
   })
+  document.addEventListener("pointerdown", wake, { passive: true })
+  document.addEventListener("keydown", wake, { passive: true })
   window.addEventListener("online", () => tick())
   tick()
   return {
@@ -118,6 +147,7 @@ export function watchState(onState, intervalMs = 1000) {
     },
     refresh: () => {
       version = 0
+      quietSince = Date.now()
     },
     offset: () => offset,
     state: () => last,
