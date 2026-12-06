@@ -330,11 +330,10 @@ test("a verdict that is not allowed says why and what would have found more time
   }
 })
 
-test("host controls: one masked PIN field → the progress grid → an upgrade → the timer without moving a table → the race, the readouts and What we learned; the PIN is on no screen", { skip, timeout: 90_000 }, async () => {
+test("host controls: one masked PIN field → the progress grid → an upgrade → the timer without moving a table; the PIN is on no screen", { skip, timeout: 90_000 }, async () => {
   const pin = DEFAULT_PINS.host
   const host = await chrome.page(PROJECTOR)
   const table = await chrome.page()
-  const projector = await chrome.page(PROJECTOR)
   const confirmYes = async (page) => {
     await page.waitFor(`document.querySelector(".drawer.confirm .btn.danger")`, 5000, "the confirmation")
     await page.click(".drawer.confirm .btn.danger")
@@ -403,37 +402,195 @@ test("host controls: one masked PIN field → the progress grid → an upgrade �
     assert.equal((await stateNow()).clock.status, "open")
     assert.ok(Math.abs((await scrollY(table)) - scrolled) <= 2, "resetting the timer did not move the table")
 
-    /* The race runs at any time, with no timer; then the readouts, ending on What we learned. */
-    await projector.goto(`${base}/race.html`)
-    await projector.waitFor(`document.getElementById("lapLadder")`, 8000, "the ladder")
-    await host.click("#hostRunRace")
-    await confirmYes(host)
-    await host.waitFor(`document.getElementById("showReadouts") && document.getElementById("clearRace")`, 8000, "the race to have run")
-    const raced = await stateNow()
-    assert.equal(raced.race.result.results.length, raced.teams.length, "every team raced")
-    await table.waitFor(`(document.getElementById("bannerSlot")?.textContent || "").includes("The race has run")`, 8000, "the table to lock")
-    await projector.waitFor(`document.getElementById("timingTower") && document.getElementById("skipRace")`, 8000, "the race on the projector")
-    await projector.click("#skipRace")
-    await projector.waitFor(`document.getElementById("podium")`, 8000, "the podium")
-    await host.click("#showReadouts")
-    await projector.waitFor(`document.getElementById("readoutChooser")`, 12_000, "the readouts on the projector")
-    assert.ok(!/approved|Attempt/i.test(await text(projector, ".readout")), "readouts speak of finished and not played")
-    assert.match(await text(projector, ".readout-head"), /\d of 4 tables finished/)
-    await projector.click("#learnedChip")
-    await projector.waitFor(`document.querySelectorAll("#learned .learned-card").length === 4`, 8000, "What we learned")
-    assert.ok((await text(projector, '#learned [data-station="dc"]')).includes("1 of 2 teams finished in the zone"))
-    assert.ok((await text(projector, '#learned [data-station="compute"]')).includes(C.byId(C.STATIONS, "compute").lesson.why))
+    /* The grid panel: every team in ladder order, whether it has entered and whether its car has a driver. Nobody has yet. */
+    assert.equal(await count(host, "#raceGrid tbody tr"), 3)
+    assert.match(await text(host, '#raceGrid tr[data-team="t2"]'), /^P1Blue.*Not yet: starts with the car it has.*Autopilot/)
+    assert.equal(await text(host, "#hostRunRace"), "Start race")
 
     assert.equal(await shows(host), false, "the PIN is nowhere on the host page or in its address")
     assert.equal(await shows(table), false, "nor on the table")
-    assert.equal(await shows(projector), false, "nor on the projector")
-    assert.equal(JSON.stringify(raced).includes(pin), false, "nor in the shared state")
+    assert.equal(JSON.stringify(await stateNow()).includes(pin), false, "nor in the shared state")
     assert.deepEqual(host.errors, [], "no JavaScript errors on the host controls")
     assert.deepEqual(table.errors, [], "no JavaScript errors on the table")
-    assert.deepEqual(projector.errors, [], "no JavaScript errors on the projector")
   } finally {
     await host.close()
     await table.close()
-    await projector.close()
+  }
+})
+
+test("the race: enter from the hub → take the wheel on a phone → practise → the host starts it → five lights → one car driven, the others on autopilot → the podium, the readouts and What we learned", { skip, timeout: 180_000 }, async () => {
+  const pin = DEFAULT_PINS.host
+  /* Two browsers, as in the room: the team's devices in one, the projector and the host's laptop in the other. Only a visible tab animates. */
+  const room = await launchChrome(PROJECTOR)
+  const hub = await chrome.page()
+  const phone = await chrome.page(PHONE)
+  const host = await room.page()
+  const projector = await room.page()
+  const hold = (page) => page.evaluate(`document.getElementById("driveView").dispatchEvent(new PointerEvent("pointerdown", { pointerId: 7, bubbles: true, cancelable: true })); true`)
+  const release = (page) => page.evaluate(`window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 7, bubbles: true })); true`)
+  const speed = (page) => page.evaluate(`Number(document.getElementById("hudSpeed").textContent)`)
+  const live = () => fetch(`${base}/api/race/live`).then((r) => r.json())
+  try {
+    /* The hub: the car the tables have built so far, and Enter the race once a table is finished. */
+    await hub.goto(`${base}/station.html`)
+    await hub.waitFor(`document.querySelector('[data-team="t1"]')`, 8000, "the team list")
+    await hub.click('[data-team="t1"]')
+    await hub.waitFor(`document.getElementById("enterRaceBtn")`, 8000, "Enter the race on the hub")
+    assert.equal(await count(hub, "#enterRace .attr"), 4, "the car's four attributes as bars")
+    assert.match(await text(hub, '#enterRace [data-attribute="aero"]'), /^Aero grip\+\d\.\d%CFD Supercomputer in the zone, plus /, "each with its one-line reason")
+    assert.match(await text(hub, '#enterRace [data-attribute="power"]'), /^Power±0\.0%Datacenter & Power not played$/)
+    await hub.click("#enterRaceBtn")
+    await hub.waitFor(`document.querySelector(".drawer.confirm")`, 5000, "the confirmation")
+    assert.ok((await text(hub, ".drawer.confirm")).includes("This locks your car. Tables you have not finished stay on the standard setup."), "it says plainly what entering means")
+    await hub.click(".drawer.confirm .btn.danger")
+    await hub.waitFor(`document.getElementById("onGrid")`, 8000, "On the grid")
+    assert.equal(await text(hub, "#gridBadge"), "On the grid")
+    assert.equal(await count(hub, "#onGrid .attr"), 4)
+    assert.equal(await count(hub, "#enterRaceBtn, #hubNextBtn"), 0, "no more tables to start")
+    assert.ok((await text(hub, "#driveAddress")).includes("/drive.html"), "the address for a phone")
+    assert.ok((await stateNow()).teams[0].entered, "the server has the entry")
+    assert.equal((await post("/api/teams/t1/choices", { station: "oem", choices: { vendor: "tier1" } })).status, 409, "and refuses further choices for that team")
+    await hub.click('.hub-tile[data-station="oem"]')
+    await hub.waitFor(`(document.getElementById("bannerSlot")?.textContent || "").includes("Your car is on the grid")`, 8000, "the table says the car is locked")
+    assert.equal(await count(hub, "#tableBoard .seg-btn:not(:disabled)"), 0, "its dials are closed")
+
+    /* The driver's phone: pick the team, take the wheel, practise. Another team's seat, held elsewhere, can only be watched. */
+    await phone.goto(`${base}/drive.html`)
+    await phone.waitFor(`document.querySelector('[data-team="t1"]')`, 8000, "the teams to drive for")
+    await phone.click('[data-team="t1"]')
+    await phone.waitFor(`document.getElementById("claimSeat")`, 8000, "Take the wheel")
+    assert.equal(await count(phone, "#carSlot .attr"), 4, "the driver sees the car")
+    assert.ok((await text(phone, "#driveHow")).includes("Hold anywhere") && (await text(phone, "#driveHow")).includes("Release to brake"), "the one control, in a line")
+    await phone.click("#claimSeat")
+    await phone.waitFor(`document.getElementById("seatMine")`, 8000, "the seat")
+    assert.ok((await stateNow()).seats.t1.hash, "the seat is claimed")
+    const elsewhere = await post("/api/teams/t1/seat", { action: "claim" })
+    assert.equal(elsewhere.status, 409, "one driver per team: a second device cannot take the seat")
+    assert.equal((await post("/api/teams/t2/seat", { action: "claim" })).status, 200, "another device takes Blue's seat")
+    const watcher = await chrome.page(PHONE)
+    try {
+      await watcher.goto(`${base}/drive.html?team=t2`)
+      await watcher.waitFor(`document.getElementById("seatTaken")`, 8000, "the spectator's view of a taken seat")
+      assert.ok((await text(watcher, "#seatTaken")).includes("Another device is driving"))
+      assert.equal(await count(watcher, "#claimSeat, #practise"), 0)
+      assert.deepEqual(watcher.errors, [])
+    } finally {
+      await watcher.close()
+    }
+    assert.equal((await post("/api/host/seat", { team: "t2" }, pin)).status, 200, "the host frees Blue's seat: its car will race on autopilot")
+    await phone.front()
+    await phone.click("#practise")
+    await phone.waitFor(`!document.getElementById("driveView").classList.contains("hidden")`, 5000, "the driving view")
+    assert.equal(await phone.evaluate(`getComputedStyle(document.body).position`), "fixed", "nothing scrolls while driving")
+    assert.equal(await phone.evaluate(`getComputedStyle(document.getElementById("driveView")).touchAction`), "none", "nor zooms")
+    assert.equal(await phone.evaluate(`getComputedStyle(document.getElementById("driveView")).userSelect`), "none", "nor selects")
+    assert.equal(await speed(phone), 0)
+    await hold(phone)
+    await phone.waitFor(`Number(document.getElementById("hudSpeed").textContent) > 60`, 8000, "holding accelerates")
+    await release(phone)
+    await phone.waitFor(`Number(document.getElementById("hudSpeed").textContent) === 0`, 8000, "releasing brakes")
+    await phone.evaluate(`window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" })); true`)
+    await phone.waitFor(`Number(document.getElementById("hudSpeed").textContent) > 30`, 8000, "Space accelerates too")
+    await phone.evaluate(`window.dispatchEvent(new KeyboardEvent("keyup", { code: "Space" })); true`)
+
+    /* The projector before the start: who is on the grid, who has a driver, where drivers go. */
+    await projector.goto(`${base}/race.html`)
+    await projector.front()
+    await projector.waitFor(`document.querySelector('#gridChips [data-team="t1"]')`, 8000, "the grid on the projector")
+    assert.ok((await text(projector, '#gridChips [data-team="t1"]')).includes("On the grid · driver ready"))
+    assert.ok((await text(projector, '#gridChips [data-team="t2"]')).includes("Still at the tables"))
+    assert.ok((await text(projector, "#driveAddress")).includes("/drive.html"))
+
+    /* The host starts the race: everyone is entered, and the lights come on everywhere. */
+    await host.goto(`${base}/host.html`)
+    await host.waitFor(`document.getElementById("pinInput")`, 8000, "the PIN field")
+    await host.type("#pinInput", pin)
+    await host.click("#loginGo")
+    await host.waitFor(`document.getElementById("raceGrid")`, 8000, "the grid in the host controls")
+    assert.match(await text(host, '#raceGrid tr[data-team="t1"]'), /On the grid.*Driver ready/)
+    await host.click("#hostRunRace")
+    await host.waitFor(`document.querySelector(".drawer.confirm .btn.danger")`, 5000, "the confirmation")
+    await host.click(".drawer.confirm .btn.danger")
+    await host.waitFor(`document.getElementById("raceOn")`, 8000, "the race to be on")
+    await projector.front()
+    const started = await stateNow()
+    assert.deepEqual(started.teams.map((t) => t.entered?.by), ["team", "host", "host"], "any team that had not entered is entered at the start")
+    assert.deepEqual(started.race.grid.map((g) => g.id), ["t2", "t1", "t3"], "the grid is the ladder: Blue on pole")
+    await projector.waitFor(`document.getElementById("liveRace") && document.querySelectorAll("#startLights i.on").length >= 1`, 12_000, "the start lights on the projector")
+    assert.equal(await count(projector, "#liveRace svg .car"), 3, "every car on the circuit, in its team colour")
+    assert.equal(await count(projector, "#timingTower > div"), 3)
+    await phone.waitFor(`!document.getElementById("driveView").classList.contains("hidden") && document.querySelectorAll("#lights i.on").length >= 1`, 12_000, "the lights on the driver's phone: the race takes over from practice")
+
+    /* Lights out. The driver holds the control; the others run on autopilot. */
+    await phone.waitFor(`document.getElementById("lights").classList.contains("go") || document.getElementById("lights").classList.contains("hidden")`, 15_000, "lights out")
+    await hold(phone)
+    await phone.waitFor(`Number(document.getElementById("hudSpeed").textContent) > 150`, 8000, "the driven car pulls away")
+    await sleep(600)
+    let cars = (await live()).cars
+    assert.equal(cars.find((c) => c.id === "t1").m, "d", "the server has the driver's reports")
+    assert.ok(cars.find((c) => c.id === "t1").d > 0)
+    assert.deepEqual(cars.filter((c) => c.m === "a").map((c) => c.id).sort(), ["t2", "t3"], "a car with no driver is driven by the autopilot")
+    assert.match(await text(phone, "#hudPos"), /^P[123]$/)
+    assert.equal(await text(phone, "#hudLap"), "Lap 1/3")
+    assert.match(await text(projector, '#timingTower [data-team="t1"]'), /Red.*driver/)
+    assert.match(await text(projector, '#timingTower [data-team="t2"]'), /Blue.*autopilot/)
+
+    /* From here the driver follows the pit wall: lift on the cue, hold otherwise. Move the clock on to the last lap. */
+    await phone.evaluate(`window.__pilot = setInterval(() => {
+      const lift = document.getElementById("cue").classList.contains("lift") && !document.getElementById("cue").classList.contains("hidden")
+      const view = document.getElementById("driveView")
+      if (lift) window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 7, bubbles: true }))
+      else view.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 7, bubbles: true, cancelable: true }))
+    }, 16); true`)
+    app.getState().race.startsAt -= 84_000
+    app.getState().version += 1
+    await phone.waitFor(`document.getElementById("hudLap").textContent === "Lap 3/3"`, 15_000, "the driver's car on its last lap")
+    cars = (await live()).cars
+    assert.ok(cars.every((c) => c.d > 3000 && c.f === null), "every car is on its last lap")
+    assert.equal(cars.find((c) => c.id === "t1").m, "d", "and the driver still has the car")
+    await projector.waitFor(`document.getElementById("raceLap").textContent === "Lap 3 / 3"`, 8000, "the projector's lap counter")
+
+    /* The flag: the race classifies itself, and every screen moves on. */
+    await projector.waitFor(`document.getElementById("podium")`, 60_000, "the podium on the projector")
+    const result = (await stateNow()).race.result
+    assert.equal(result.classification.length, 3)
+    assert.ok(result.classification.every((r) => r.laps === 3 && r.time > 90 && r.time < 135), "every car finished its three laps")
+    const red = result.classification.find((r) => r.id === "t1")
+    assert.equal(red.driver, true, "Red was driven to the flag")
+    assert.deepEqual(result.classification.filter((r) => !r.driver).map((r) => r.id).sort(), ["t2", "t3"], "Blue and Green raced on autopilot")
+    assert.equal(await count(projector, "#podium .podium-step"), 3)
+    assert.equal(await count(projector, "#classification tbody tr"), 3)
+    assert.match(await text(projector, `#classification tr[data-team="${result.classification[0].id}"]`), /^1/)
+    await phone.waitFor(`document.getElementById("driveResult")`, 8000, "the driver's result")
+    assert.equal(await text(phone, "#resultPos"), `P${red.position}`)
+    assert.equal(await phone.evaluate(`getComputedStyle(document.body).position`), "static", "the page scrolls again")
+    await hub.front()
+    await hub.click("#stripHub")
+    await hub.waitFor(`document.getElementById("readoutLink")`, 12_000, "the readout link on the hub")
+
+    /* Readouts, with a line on the car, then What we learned. */
+    await host.waitFor(`document.getElementById("showReadouts")`, 8000, "Show readouts")
+    assert.equal(await count(host, "#readoutLinks a"), 3)
+    await host.click("#showReadouts")
+    await projector.front()
+    await projector.waitFor(`document.getElementById("readoutChooser")`, 12_000, "the readouts on the projector")
+    await projector.click('#readoutChooser [data-team="t1"]')
+    await projector.waitFor(`document.getElementById("readout-t1")`, 8000, "Red's readout")
+    assert.match(await text(projector, "#summary-t1"), /^You found 0\.34 s per lap and started P2; you finished P\d of 3/)
+    assert.match(await text(projector, "#carline-t1"), /aero grip/, "a line on the car")
+    assert.equal(await count(projector, "#car-t1 .attr"), 4)
+    assert.ok(!/approved|Attempt/i.test(await text(projector, ".readout")), "readouts speak of finished and not played")
+    await projector.click("#learnedChip")
+    await projector.waitFor(`document.querySelectorAll("#learned .learned-card").length === 4`, 8000, "What we learned")
+    assert.ok((await text(projector, '#learned [data-station="dc"]')).includes("1 of 2 teams finished in the zone"))
+
+    for (const [name, page] of [["hub", hub], ["driver's phone", phone], ["projector", projector], ["host controls", host]]) {
+      assert.equal(await page.evaluate(`(document.documentElement.outerHTML + location.href).includes(${JSON.stringify(pin)})`), false, `the PIN is nowhere on the ${name}`)
+      assert.deepEqual(page.errors, [], `no JavaScript errors on the ${name}`)
+    }
+  } finally {
+    await hub.close()
+    await phone.close()
+    await room.close()
   }
 })

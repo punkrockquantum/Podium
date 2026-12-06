@@ -17,6 +17,7 @@ import { createApp, fileStore, blankState, DEFAULT_PINS } from "../server.mjs"
 import { nodeRequest, respond } from "../cloud/adapter.mjs"
 import { durableStore, STATE_KEY } from "../cloud/store.mjs"
 import { createCloudGame, gameEnv } from "../cloud/game.mjs"
+import { timelineFor } from "../public/js/raceday.js"
 import { pick } from "./routes.js"
 
 const root = new URL("../", import.meta.url)
@@ -257,6 +258,58 @@ test("PINs in the cloud: the default with no secrets set, the secrets when they 
   assert.equal(locked.headers.get("retry-after"), "300")
   assert.equal(await login(PINS.HOST_PIN, { ip: "203.0.113.51" }), 200, "another visitor is unaffected")
   assert.equal((await game.fetch(request("/api/state", { ip: visitor }))).status, 200, "and the locked-out visitor can still watch the game")
+})
+
+test("a short autopilot race through the adapter: started with the PIN, read live, classified from the clock, saved twice, and the same after an eviction mid-race", async () => {
+  const kv = fakeKv()
+  const game = createCloudGame(kv, PINS)
+  const get = async (target, path) => json(await target.fetch(request(path)))
+  for (const name of ["Alpha", "Beta", "Gamma"]) await game.fetch(request("/api/teams", { body: { name } }))
+  await finishTable(game, "t1", "compute")
+  await finishTable(game, "t2", "network")
+  assert.equal((await game.fetch(request("/api/host/race", { body: {} }))).status, 403, "the start needs the host PIN")
+  const writes = kv.writes
+  const started = await json(await game.fetch(request("/api/host/race", { body: {}, pin: PINS.HOST_PIN })))
+  assert.equal(started.status, 200)
+  assert.equal(kv.writes, writes + 1, "the grid and the start are saved, in that request")
+  const saved = JSON.parse(kv.get(STATE_KEY)).race
+  assert.deepEqual(saved.grid.map((g) => g.id), ["t2", "t1", "t3"], "the ladder is the grid")
+  assert.equal(saved.result, null)
+  const finish = Object.fromEntries(saved.grid.map((g) => [g.id, Math.round(timelineFor(g).finishT * 1000) / 1000]))
+  const expected = Object.keys(finish).sort((a, b) => finish[a] - finish[b])
+  assert.equal(expected.at(-1), "t3", "the standard car is the slowest")
+
+  /* The lights, then the race: read a few times a second, never saved. */
+  const lights = (await get(game, "/api/race/live")).json
+  assert.deepEqual(lights.cars.map((c) => [c.d, c.v, c.m]), [[-8, 0, "a"], [-16, 0, "a"], [-24, 0, "a"]])
+  const move = (target, seconds) => { target.app.getState().race.startsAt -= Math.round(seconds * 1000) }
+  move(game, 8 + 45)
+  const mid = (await get(game, "/api/race/live")).json
+  assert.ok(mid.cars.every((c) => c.m === "a" && c.d > 1500 && c.d < 2600 && c.f === null), "45 seconds in, every car is on its second lap, on autopilot")
+  assert.ok(mid.cars[0].d > mid.cars[2].d && mid.cars[1].d > mid.cars[2].d, "and both cars with a finished table are ahead of the standard car")
+  for (let i = 0; i < 20; i++) await get(game, "/api/race/live")
+  assert.equal(kv.writes, writes + 1, "reading the live race writes nothing")
+  assert.equal((await get(game, `/api/state?since=${started.json.version}&game=${started.json.id}`)).json.unchanged, true, "and does not move the game's version")
+
+  /* Eviction mid-race: a new object on the same storage, with no memory of the race so far. */
+  game.app.save()
+  const woken = createCloudGame(kv, PINS)
+  const after = (await get(woken, "/api/race/live")).json
+  assert.equal(after.done, false)
+  for (const c of after.cars.slice(0, 2)) assert.ok(Math.abs(c.d - mid.cars.find((x) => x.id === c.id).d - c.v * ((after.now - mid.now) / 1000)) < 25, "the cars are where they would have been")
+  move(woken, 120)
+  for (let i = 0; i < 3; i++) await get(woken, "/api/state")
+  const done = (await get(woken, "/api/state")).json
+  assert.ok(done.race.result, "the race classifies after the eviction")
+  assert.deepEqual(done.race.result.classification.map((r) => [r.id, r.position, r.laps, r.driver, r.time]), expected.map((id, i) => [id, i + 1, 3, false, finish[id]]), "every car at its autopilot time, in that order")
+  assert.ok(done.race.result.classification.every((r) => r.time > 95 && r.time < 125))
+  assert.deepEqual(JSON.parse(kv.get(STATE_KEY)).race.result, done.race.result, "and the classification is in storage")
+
+  /* The race that was never interrupted reaches the same classification. */
+  move(game, 120)
+  for (let i = 0; i < 3; i++) await get(game, "/api/state")
+  assert.deepEqual((await get(game, "/api/state")).json.race.result.classification, done.race.result.classification, "an eviction changes nothing about the result")
+  assert.equal((await get(woken, "/api/race/live")).json.done, true)
 })
 
 /** wrangler.jsonc as an object: JSON with comments. */

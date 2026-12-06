@@ -125,6 +125,10 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
         writeFileSync(path, Buffer.from(data, "base64"))
         return path
       },
+      /** Make this the visible tab: only a visible tab animates, so a page that draws every frame needs it. */
+      async front() {
+        await send("Page.bringToFront", {}, sessionId)
+      },
       async close() {
         await send("Target.closeTarget", { targetId }).catch(() => {})
       },
