@@ -7,7 +7,9 @@ on the table iPads. Up to ten teams visit four tables. Each table is one custome
 reads a three-line **mission card**, makes **three choices, one tap each** (each one locks the moment
 it is tapped), and gets its **result and the principle behind it** at once, in seconds found per lap.
 A team in the zone can argue its case to the table's Solutions Architect (SA) for an upgrade worth
-1–2%. At the end the host runs the race, and every team gets a one-screen readout.
+1–2%. Each table builds one part of the team's car, and the session ends with a race that **one
+member of each team actually drives**, on an iPad or a phone, in the car the team built. Then every
+team gets a one-screen readout.
 
 The point for the players is to learn **why each choice matters to the customer** and **how a
 provider helps**. The learning comes straight after each choice, not before it. Prices, speeds and
@@ -71,8 +73,15 @@ the real regulations.
   table, with its three choices, FIT and seconds. A team that is **in the zone** and argues its case
   well in person can be given **one upgrade** (1–2%, a real feature a provider adds on top of a
   sound design).
-- **The finale:** a 56-lap race animated in 30 seconds, then a readout for every team and **What we
-  learned**: the four principles with how the room did on each.
+- **Each table builds one part of the car:** CFD Supercomputer is **aero grip**, Datacenter & Power
+  is **power**, OEMs is **consistency**, Connectivity is the **pit wall**. In the zone is a clear
+  advantage, an upgrade adds to it, a breach costs that attribute and a start penalty, and a table
+  not played is the standard car.
+- **Enter the race.** When a team has done as many tables as it can, it taps **Enter the race** on
+  its hub. That locks its car. One member then taps **Drive**, there or on a phone.
+- **The finale:** five red lights, then **three laps of Austin, driven live**: hold to accelerate,
+  release to brake. A car with no driver runs on autopilot at the pace it deserves. Then the podium,
+  a readout for every team and **What we learned**: the four principles with how the room did on each.
 
 ---
 
@@ -88,8 +97,9 @@ header of every screen says so, in the place where a countdown would be.
 | Play | A countdown | The host started the timer. Play is open until it reaches zero. |
 | Paused | The frozen countdown | The host paused the timer. Tables stay open. |
 | Time is up | TIME | The timer reached zero: every table locks. A finished table still counts and can still earn its upgrade. |
-| Race | RACE | The race has run (30 seconds on the projector). Decisions are locked. |
-| Readouts | RACE | The projector cycles through each team's readout and What we learned; anyone can pick one to hold it on screen. |
+| Race | RACE | The host has started the race: five red lights, then three laps (about two minutes). Decisions are locked. |
+| Chequered flag | FLAG | The race is classified: the podium is on the projector. |
+| Readouts | FLAG | The projector cycles through each team's readout and What we learned; anyone can pick one to hold it on screen. |
 
 **The timer is optional**, and lives in the host controls (section 3):
 
@@ -99,9 +109,10 @@ header of every screen says so, in the place where a countdown would be.
 - When the timer reaches zero the tables lock. **Start timer**, adding minutes or **Reset timer**
   reopens play.
 
-**The race can run at any time**, with or without a timer: from the host controls, or from the
-projector with the race password (the host PIN). Running it ends play. **Show readouts** follows,
-and **Clear the race** discards the result and reopens play with no timer.
+**The race can start at any time**, with or without a timer: from the host controls, or from the
+projector with the race password (the host PIN). Starting it ends play, and enters any team that has
+not entered yet with the car it has. **Show readouts** follows the flag, and **Clear the race**
+discards the result, releases the grid and reopens play with no timer.
 
 The projector always shows the current phase, the countdown when a timer is running, the live
 ladder and the latest results.
@@ -115,8 +126,9 @@ ladder and the latest results.
 | Landing page | `/` | Everyone: the four tables first, then four lines on how to play, and small links to the team hub, the projector and the host controls. |
 | Table iPad | `/station.html?station=<id>` | Teams. No PIN. Ids: `network`, `oem`, `dc`, `compute`. Once a team is chosen it goes straight to that table. |
 | Team hub | `/station.html` | A team on any device: its hub, and any table from it. |
+| Driver | `/drive.html` (or `/drive.html?team=<id>`) | One member of each team, on the hub's iPad or a phone. No PIN: the first device to take a car's seat holds it. |
 | Host controls | `/host.html` | The **session host**, or a **Solutions Architect** (the host PIN plus their table). |
-| Projector | `/race.html` | The big screen: phase, countdown, the ladder, the latest results, the race, the readouts. |
+| Projector | `/race.html` | The big screen: phase, countdown, the ladder, the latest results, the grid, the live race, the readouts. |
 | Team readout | `/race.html?team=t1` | One team's readout. The host controls list every link once the race has run. |
 
 The old table ids `ai`, `storage` and `governance` show "This table is not in play" with links to
@@ -124,10 +136,10 @@ the four tables.
 
 ### The host PIN
 
-One PIN protects everything a team must not be able to do: the timer, the race, clearing the race,
-restarting, the budget level, renaming or removing a team, and adding a Solutions Architect's
-upgrade. The server checks it on each of those requests. Adding a team and locking choices need no
-PIN.
+One PIN protects everything a team must not be able to do: the timer, starting the race, clearing
+it, freeing a driver's seat, restarting, the budget level, renaming or removing a team, and adding a
+Solutions Architect's upgrade. The server checks it on each of those requests. Adding a team,
+locking choices, entering the race and driving need no PIN.
 
 **The PIN is never shown.** No page, instruction, placeholder, message, address or log line contains
 it; the screens only ever say "the host PIN". It is typed into a masked field, and a wrong PIN clears
@@ -153,8 +165,9 @@ screen:
 
 - **Timer:** **Start timer** (minutes, default 40), **Pause** / **Resume**, add or remove minutes,
   **Reset timer** (section 2).
-- **Race:** **Run race**, then **Show readouts** and **Clear the race**, and the **readout links**
-  once the race has run.
+- **Race:** the **grid** (every team in ladder order with its car, whether it has entered, whether
+  its car has a driver, and **Free seat**), **Start race**, then **Show readouts** and **Clear the
+  race**, and the **readout links** once the race has run.
 - **Progress:** one grid, teams by tables. Each cell is *Not started*, *1 of 3*, *2 of 3*, or done
   with its seconds, FIT and any upgrade; each row ends with the team's tables done, total and
   position. A done, in-zone cell without an upgrade has **Add upgrade**, so the host can do for any
@@ -381,61 +394,111 @@ Every screen that shows the table shows it ("+1.5% · Free-cooling economiser"),
 verdict celebrates when it arrives. Until then an in-zone verdict says "In the zone: make your case
 to your Solutions Architect for an upgrade".
 
-**Penalties** are rolled in the race with fixed chances:
+### The car
 
-| Breach | Table | Chance | Points |
-| --- | --- | --- | --- |
-| Single tunnel (FIA 5.3) | Connectivity | 60% | −5 |
-| Garage Wi-Fi (FIA 5.2) | Connectivity | 80% | −6 and +5 s |
-| No N+1 power (FIA 4.1) | Datacenter & Power | 50% | −6 |
-| Over the FIA compute cap (FIA 2.4) | CFD | 50% | −8 |
-| Over a CapEx or OpEx cap line | any | certain | −10 |
+Each table sets one attribute of the team's car (`public/js/car.js`), as a percentage against the
+standard car:
 
-**Final score** = table points + race points × 4 − penalty points. Race points follow F1:
-25, 18, 15, 12, 10, 8, 6, 4, 2, 1.
+| Table | Attribute | What it does in the race |
+| --- | --- | --- |
+| CFD Supercomputer | **Aero grip** | How fast the car can take corners. |
+| Datacenter & Power | **Power** | Acceleration and top speed. |
+| OEMs | **Consistency** | How well the car keeps its pace: the standard car loses a little grip and power every lap, a consistent car hardly any. |
+| Connectivity | **Pit wall** | The driver's guidance: how early and how accurately the braking cue shows. A weak pit wall shows it late, or for some corners not at all. (The autopilot drives to the same cue, so it brakes earlier the weaker the pit wall.) |
+
+| The table's result | The attribute |
+| --- | --- |
+| Not played, or not finished | ±0%: the standard car. |
+| Finished, in the zone | **+3% to +5%**, rising with FIT (FIT 80 is +3%, FIT 100 is +5%). |
+| Finished, off target | **0% to +1.5%**, by how close it came. |
+| Not allowed (a cap or FIA breach) | **−3%**, and an **FIA start penalty**: the car is held on the grid after lights out, 1.5 s for one such table, 2 s for more. |
+| An upgrade from the Solutions Architect | adds its **1.0–2.0%** on top. |
+
+The hub, the driver's page and the projector show the four attributes as bars, each with its reason
+("Aero grip +4.1%: CFD Supercomputer in the zone"). The spread is kept realistic: on autopilot the
+best possible car (the best answer at every table, with the largest upgrade on each) finishes the
+race **about 7.7% sooner** than the standard car, four in-zone tables without upgrades about 5.8%,
+and four breaches about 6% later. The build matters, and so does the driving: a driver who brakes
+on the cue is about 4% quicker than the autopilot in the same car.
+
+**A team's score** is its table points plus four times its race points (25, 18, 15, 12, 10, 8, 6,
+4, 2, 1 by finishing position). The podium is the race's finishing order.
 
 ---
 
 ## 7. The race and the readouts
 
-The race is the Austin 2027 Grand Prix at the Circuit of the Americas: 56 laps animated in 30
-seconds. It is deterministic for a seed, so a rerun with the same seed gives the same result.
+The race is the Austin 2027 Grand Prix at the Circuit of the Americas: **three laps, about two
+minutes**, driven live. The circuit is `cota.js`'s centreline, shortened to a 1,600 m game lap of
+about 36 seconds for the standard car.
 
-Lap pace is **96 s minus the team's seconds found per lap**: the sum over its finished tables,
-upgrades included (the rest on the standard setup at 0.00 s). Strategy quality follows the
-Connectivity and CFD FITs. Before the race the projector shows:
+**Before the race** the projector shows:
 
 - the **lap-time ladder**: one car per team, in its colour, as far right as its seconds found, with
   four FIT rings (grey until that table is finished) and its tables done. A car moves and the lanes
-  reorder **the moment a third choice locks**. With no teams yet, the projector says so and waits;
+  reorder **the moment a third choice locks**. The ladder is the grid: most seconds found starts on
+  pole;
 - **Latest results**, newest first: "Ru-La-La found 0.31 s at CFD Supercomputer", "Squidward: not
-  allowed at OEMs, over the CapEx cap", "Ru-La-La earned an upgrade at Datacenter & Power".
+  allowed at OEMs, over the CapEx cap", "Ru-La-La earned an upgrade at Datacenter & Power";
+- **the grid**: every team with its car's four bars, whether it has entered and whether it has a
+  driver, and the address drivers type on a phone (`<this address>/drive.html`).
 
-Incidents follow visible dial settings, and each names its dial:
+**Entering.** Once a team has finished at least one table, its hub shows **Enter the race**, with
+the car so far. One confirmation ("This locks your car. Tables you have not finished stay on the
+standard setup.") and the team is **On the grid**: the server refuses its further choices. Teams
+decide for themselves when they have done as many tables as they can. When the host starts the race,
+any team that has not entered is entered with the car it has, so nobody is left out.
 
-- **Connectivity:** a drop on a single tunnel, public-internet jitter, a fibre cut (satellite backup
-  survives it, two paths lose 0.8 s, a single tunnel loses 4 s), the edge cache's gain, and the Wi-Fi
-  time penalty.
-- **OEMs:** last-generation kit runs too few what-ifs, late delivery, and a failed node (saved by
-  4-hour support, costly with basic support).
-- **Datacenter & Power:** a power blip without N+1, throttling when cooling falls short, and a heat
-  spike (air cooling and max boost suffer; an 85% cap stays stable).
-- **CFD:** too few design cycles, slow storage, the flash cache's gain, and tripping the hall's power.
+**Driving.** One driver per team, on `/drive.html`: from **Drive** on the hub's iPad, or on a phone
+by typing the address and tapping the team. **Take the wheel** claims the car's seat for that device
+(a random token kept in that browser; other devices for that team watch). The driver can give the
+seat up before the start, and the host can free it. While waiting, the driver can **practise**.
 
-**Balance** (checked in the tests over 200 seeds for every budget level): a team with four finished
-in-zone tables beats the same team with two tables not played at least 85% of the time, and beats
-the standard setup at least 95% of the time.
+- **One control:** hold anywhere on the screen (or hold Space) to accelerate, release to brake. The
+  car steers itself along the circuit.
+- **Every corner has a speed**, set by the car's aero grip. Arrive faster and the car runs wide,
+  scrubs its speed and is slow to pick up again: it costs time, and nothing else (no crashes, no
+  retirements).
+- **The braking cue:** a red band on the road where to lift, a countdown, and **LIFT**. How early it
+  shows, and whether it is on time, is the car's pit wall.
+- The screen shows speed, lap, position and the gap to the next car, and a map of the circuit with
+  every car on it. Nothing scrolls, zooms or selects while driving.
+
+**The race.** The host taps **Start race** (or the projector's Start race with the race password).
+Eight seconds later, after five red lights, it is lights out. A car held by an FIA start penalty
+waits its seconds. The projector shows the circuit from above with every car moving live in its
+team colour (a white ring means a driver is at the wheel), the lights, and a timing tower: position,
+team, driver or autopilot, the car's four bars, lap and gap.
+
+- **No driver, no problem:** a car with no driver at lights out is driven by the autopilot, which
+  brakes a little early and never uses all of a corner's speed: competent, and beatable. A driver
+  whose reports stop for three seconds is taken over by the autopilot from where the car was.
+- **The finish:** when the first car has completed three laps, the others have 20 seconds to
+  finish; then the race is classified, by finishing time and then by distance covered.
+
+**How the live race works.** Each driver's browser simulates its own car with the shared physics
+(`public/js/physics.js`: one pure module, a fixed 1/60 s step, deterministic) and reports its
+distance and speed four times a second; the answer to a report is the live race, so a driver needs
+no second request. The projector and spectators read the same small snapshot a few times a second
+and glide the cars between readings. None of this touches the saved game or its version: only the
+grid, the start and the final classification are saved. The server keeps the official clock and
+checks every report: the seat's token, a car on the grid, forward progress, and a ceiling on how far
+that car could possibly have got (its autopilot run played 10% faster, plus 25 m). Because every
+car's autopilot run follows from its saved grid entry alone, the race still classifies correctly if
+the server loses its live snapshot mid-race (a restart, or a cloud host putting the game to sleep).
 
 **Each readout** shows:
 
-- one line: "You found 1.26 s per lap; the race said P1 of 10, a win and 128 points.";
-- the seconds found, the finishing position, the championship position and the points;
+- one line: "You found 1.26 s per lap and started P1; you finished P2 of 10.";
+- the seconds found, the finishing position, the grid position and the race time (driven, or on
+  autopilot), and the points;
+- **the car you built:** the four bars, and one line on it ("Your CFD Supercomputer result gave you
+  the best aero grip on the grid");
 - each table's final scene thumbnail with its seconds, FIT and one line (*Finished in the zone*,
-  *Finished, off target*, *Finished, but not allowed*, or *Not played*), grey if it was not played;
+  *Finished, off target*, *Finished, but not allowed*), or *Not played* in grey;
 - **What went well:** 2–3 lessons achieved (each finished in-zone table says why it matters);
 - **What you could have done differently:** 2–3 suggestions, each naming the dial, the better
-  setting, the seconds and FIT gain, why it matters and how a provider helps;
-- the incidents that affected the team.
+  setting, the seconds and FIT gain, why it matters and how a provider helps.
 
 Readouts are at `/race.html?team=<id>` and are listed in the host controls. Once the host taps
 **Show readouts**, the projector cycles through every team every 20 seconds and ends on **What we
@@ -466,8 +529,9 @@ then triple-click the side button).
 
 **On the day.** There is no setup step. Open each iPad on its table page and the projector on
 `/race.html`; teams add themselves as they sit down. Each Solutions Architect opens `/host.html` on
-their own phone and signs in with their table. Start the timer if you want one, and run the race
-when the room is ready.
+their own phone and signs in with their table. Start the timer if you want one. Towards the end,
+tell the teams to enter the race from their hub and to pick a driver; start the race when the room
+is ready.
 
 **Rehearsal checklist.**
 
@@ -478,8 +542,10 @@ when the room is ready.
 - [ ] One table rehearsed: Add your team → mission card → three taps (Locked 3 of 3) → the verdict →
       on the SA's phone, **Add upgrade** → the upgrade appears on the team's verdict → Next table.
 - [ ] If you want a countdown: **Start timer**, then **Reset timer**, tried once.
-- [ ] **Run race** tried from the projector (the race password is the host PIN), then **Clear the
-      race**.
+- [ ] One race rehearsed: **Enter the race** on a hub → **Drive** → **Take the wheel** on a phone →
+      **Practise** → **Start race** from the host controls → five lights → drive three laps → the
+      podium → **Show readouts** → **Clear the race**.
+- [ ] **Start race** also tried from the projector (the race password is the host PIN).
 - [ ] **Restart the experience** before the doors open, so the game is empty.
 - [ ] Laptop on power, with sleep disabled.
 
@@ -506,7 +572,7 @@ migrate on load:** teams, their choices and the timer are kept; a table whose th
 choice counts as finished, whatever its old review status; queues, pitches, availability, reviews,
 attempts, "last time" picks and read-brief flags are dropped; and a race saved by an older version
 cannot be shown by this one, so it is cleared exactly as **Clear the race** would (play reopens,
-untimed, and the race can be run again). Saves from the old six-table game load into the four-table
+untimed, and the race can be run again). A race in today's format is kept, in progress or finished. Saves from the old six-table game load into the four-table
 game, keeping only valid choices.
 
 **Public tunnel for testing.** A Cloudflare Quick Tunnel gives a temporary HTTPS address with no
@@ -562,7 +628,11 @@ service and the tunnel above keep working as they are.
 | An iPad shows another team's hub | The last team did not switch. Tap **Switch team** (top right of the hub, or the end of the strip). |
 | The header says "No timer" | That is the default: play is open and nothing expires. The host can **Start timer** in the host controls. |
 | "Time is up" on an iPad | The timer reached zero. Finished tables count; the host can **Start timer**, add minutes or **Reset timer** to reopen play. |
+| "Your car is on the grid" | The team has entered the race: its car is locked. Only the host's **Clear the race** releases the grid. |
 | "The race has run: decisions are locked" | The host can **Clear the race** to reopen play. |
+| "Another device is already driving for this team" | One driver per team. The driver can **Give up the seat**, or the host can **Free seat** in the grid panel, before the start. |
+| A car is not moving in the race | Its driver is not holding the screen. Hold anywhere (or Space). If the driver has gone, the autopilot takes the car after three seconds. |
+| The driver's car jumps ahead after the phone was locked | The page was asleep: the autopilot drove the gap, as the server's did. |
 | "Wrong PIN" / "Host PIN required" | The field wants the host PIN. Whoever installed Podium has it (section 3); it is not shown on any screen. |
 | The budget level will not change | A dial is already locked somewhere. **Restart the experience** returns to Standard and reopens the choice. |
 | "That choice is locked" / "This table is finished" | One tap decides a dial, and three decide the table. Nothing reopens them: that is the game. |
@@ -579,7 +649,8 @@ server.mjs               Node HTTP server: static files, JSON API, state, persis
 wrangler.jsonc, cloud/   Podium on Cloudflare: Worker, Durable Object store, Fetch adapter, deploy and check scripts (HOSTING.md)
 Dockerfile, render.yaml, fly.toml, deploy/   the container alternative, not deployed (HOSTING.md, section 13)
 public/index.html        landing page            public/station.html   team hub and table iPad
-public/host.html         host controls / SA view  public/race.html     projector and readouts
+public/host.html         host controls / SA view  public/race.html     projector: ladder, grid, live race, readouts
+public/drive.html        the driver's page
 public/js/catalog.js     tables, mission cards, targets, caps, dials, upgrades, questions, budget levels (the game data)
 public/js/model.js       boardFor(): gauges, cap bars, FIA chips, FIT, seconds found; finished tables, upgrades, standings, betterSetup()
 public/js/scene.js       the live scenario per table (wind tunnel, hall, data path, rack row) and its labels
@@ -587,7 +658,12 @@ public/js/board.js       the board (scene, SVG gauges, cap bars, FIT ring, dials
 public/js/station.js     the team's screen: choose or add a team, the hub, the table, the verdict, the hint drawer
 public/js/briefs.js, briefview.js   the four hints (situation, wants, rules, decisions, provider, words to know)
 public/js/session.js     the phase (open, play, paused, ended, race, readout) and the countdown: the single source
-public/js/race.js        the seeded race and its incidents
+public/js/car.js         the car: one attribute per table, from its result and any upgrade
+public/js/track.js       the circuit: cota.js's centreline as equally spaced points with a bend at each
+public/js/physics.js     the race's physics: one pure fixed-step simulation (the driver, the autopilot, the server's checks, the tests)
+public/js/raceday.js     the grid, the official view of each car, the checks on a driver's reports, the classification
+public/js/drive.js       the driver's page: one control, the canvas, the braking cue, the reports
+public/js/carview.js     the car's four attributes as bars (hub, driver, projector, readout)
 public/js/report.js      the podium, each team's readout and What we learned
 public/js/host.js, raceview.js, readoutview.js, podium.js, cota.js, ui.js
 scripts/                 macOS service and tunnel helpers
@@ -604,17 +680,25 @@ Object's storage on Cloudflare (`cloud/store.mjs`). Importing `server.mjs` start
 `node server.mjs` opens a port.
 
 **The state.** `{ id, version, settings: { budget, stations }, clock, readout, teams, teamSeq, race,
-recent }`. A team is `{ id, name, color, choices, touched, finished, upgrades }`: `choices` holds one
-setting per locked dial; `finished[table] = { at, fit, seconds, status, inZone }` is written when the
-third dial locks; `upgrades[table] = { id, gain, at, by }`. `recent` is the 12 newest
-`{ at, team, station, kind, text }` for the projector's ticker (`kind` is `found`, `blocked` or
-`upgrade`).
+recent, seats }`. A team is `{ id, name, color, choices, touched, finished, upgrades, entered }`:
+`choices` holds one setting per locked dial; `finished[table] = { at, fit, seconds, status, inZone }`
+is written when the third dial locks; `upgrades[table] = { id, gain, at, by }`; `entered` is null or
+`{ at, by }` once the team is on the grid. `recent` is the 12 newest `{ at, team, station, kind,
+text }` for the projector's ticker (`kind` is `found`, `blocked` or `upgrade`). `seats[team] =
+{ hash, at }` records who holds each car's driving seat: the hash of a token only the driver's
+browser has. `race` is null, or `{ format, startedBy, startsAt, grid, result }`: `startsAt` is lights
+out; each `grid` entry is `{ id, name, color, slot, seconds, points, done, car: { aero, power,
+consistency, pitwall }, hold }`; `result` is null until the race is classified, then `{ finishedAt,
+classification: [{ id, position, grid, time, gap, laps, dist, driver, racePoints }] }`. The live
+race (each driver's last report, each car's autopilot run) is kept in memory only.
 
 **Routes.** Host routes need the header `x-pin: <HOST_PIN>`. SA routes need `x-pin: <LEADER_PIN>` and
 `x-station: <table>`, and the host PIN works for any table. A PIN travels only in that header or in
 the JSON body of a login or race request: never in an address, a response or a log line. PINs are
 compared in constant time, and failed attempts are rate limited per client IP (`CF-Connecting-IP`
-behind the tunnel, and on Cloudflare). Team routes need no PIN. In a container, `HOST` sets the
+behind the tunnel, and on Cloudflare). Team routes need no PIN; entering the race and seat changes
+are limited to 60 a minute per address, and a driver's reports are bounded by the seat's token, the
+clock and the physics. In a container, `HOST` sets the
 address to listen on and `TRUST_PROXY` names the proxy whose header gives the client IP
 ([HOSTING.md](HOSTING.md), section 11); a forwarded-address header from anywhere else is ignored.
 
@@ -624,11 +708,16 @@ address to listen on and `TRUST_PROXY` names the proxy whose header gives the cl
 | `POST /api/login` | `{pin, station?}` → `{role: "host" \| "architect", station?}`. With a table it signs in that table's SA; without one, the host. |
 | `POST /api/teams` | No PIN. `{name}` → `201 {team}`: a team adds itself. `400` for an empty or over-long name, `409` for a duplicate name, a full game (10 teams) or once time is up or the race has run, `429` past 30 new teams per address in ten minutes. |
 | `POST /api/teams/<id>/choices` | No PIN. `{station, choices: {dial: setting}}` locks one dial at a time. Refused (`409`) for a dial already locked, a finished table, or once time is up or the race has run. The third lock finishes the table: the answer carries `finished`. |
-| `POST /api/architect/upgrade` | `{station, team, upgrade, by?}`: add one upgrade. `409` unless the table is finished, in the zone and not upgraded yet, or once the race has run. |
+| `POST /api/architect/upgrade` | `{station, team, upgrade, by?}`: add one upgrade. `409` unless the table is finished, in the zone and not upgraded yet, or once the race has started. |
 | `POST /api/host/timer` | `{action: start \| pause \| resume \| add \| reset, minutes?}`. `start` takes 1–120 whole minutes (default 40); `add` takes whole minutes, negative to remove; `reset` returns to no timer. Refused once the race has run. |
-| `POST /api/host/race` | Run the race on the host PIN (optional `seed`). Ends play. |
-| `POST /api/race/run` | Run the race from the projector: `{password, seed?}`, where `password` is the race password. |
-| `POST /api/host/readout`, `POST /api/host/unrace` | Show the readouts; clear the race and reopen play with no timer. |
+| `POST /api/teams/<id>/enter` | No PIN. Enter the race: locks the team's car. `409` with no finished table, or once the race has started. |
+| `POST /api/teams/<id>/seat` | No PIN. `{action: "claim"}` → `{token}` for the first device (`409` if another holds it); `{action: "release", token}` gives it up. `409` from lights out. |
+| `POST /api/host/seat` | `{team}`: the host frees a seat before lights out. |
+| `POST /api/host/race` | Start the race on the host PIN. Ends play, enters every team, saves the grid; lights out is 8 seconds later. |
+| `POST /api/race/run` | Start the race from the projector: `{password}`, where `password` is the race password. |
+| `GET /api/race/live` | The live race: `{ now, on, done, startsAt, cars: [{ id, d, v, f, m }] }` (distance, speed, finishing time, `d`river or `a`utopilot). Never saved, never moves `version`. |
+| `POST /api/race/report` | No PIN; the seat's token. `{team, token, d, v, ft?}`: the driver's distance and speed, and the finishing time once finished. Answers the live race. `403` without the seat, `422` for a report the car could not have made, `409` when no race is running. |
+| `POST /api/host/readout`, `POST /api/host/unrace` | Show the readouts (once the race is classified); clear the race, release the grid and reopen play with no timer. |
 | `POST /api/host/team` | `{team, action: rename \| remove, name?}`. Refused once the race has run. |
 | `POST /api/host/budget` | `{budget: tight \| standard \| generous}`. Refused once any dial is locked. |
 | `POST /api/host/reset` | Restart with an empty, open, untimed game. |
@@ -653,20 +742,27 @@ The suites (`node:test`, no dependencies) cover:
   it at 40), at least two in-zone answers per table inside the caps, the standard setup out of the
   zone everywhere, the budget level moving the cap lines, finished tables and upgrades in the team
   total, the closest better setup, and What we learned.
-- **Race:** determinism, incidents tied to dials, pace from the seconds found, the balance over 200
-  seeds per budget level (printed as `[balance]` lines), and a 10-team race with board thumbnails,
-  lessons, suggestions and "You found X s per lap" in every readout.
+- **Race** (no browser, no server): the circuit; the physics (a fixed step, deterministic, a lap
+  completes, three laps in 90–120 s); each attribute alone helping and a breach hurting; the best
+  possible car 6–8% faster than the standard car on autopilot (printed as `[race]` lines);
+  overspeeding a corner costing time; the braking cue and the pit wall; the car's attributes from
+  every table result; the grid; the official view of a car (autopilot, driver, a driver who drops);
+  the checks on a driver's reports; the end of the race, the classification, the podium, the readout
+  and a full grid of ten cars.
 - **Server:** a new game open with no host action, teams adding themselves (name checks, duplicates,
   the 10-team limit, the per-address limit), the timer (start, pause, resume, add, reset, expiry), the
   host PIN on every host and SA route and in no response, choices with no brief step, one-tap locks,
   the third lock finishing and scoring the table, a finished table refusing changes, the SA upgrade
-  rules, the capped ticker, the removed routes answering 404, the race at any time and clearing it,
-  rate limiting, persistence, migration of older saves (from a fixture written by the server before
-  the simplification), a damaged save, and static-file safety.
+  rules, the capped ticker, the removed routes answering 404, entering the race, the driving seat,
+  the race from the host's start to a classification that is saved once (the live race never
+  touching the saved game), a driver's reports and finish, a live snapshot lost mid-race, clearing
+  the race, rate limiting, persistence, migration of older saves (from a fixture written by the
+  server before the simplification), a damaged save, and static-file safety.
 - **UX:** one vocabulary (Mission, Seconds found per lap, FIT, In the zone, the standard setup…),
   scene labels of 8 words or fewer across every dial combination, no retired product names, no tiers
-  or old score bands, dead modules removed, the phases, the landing page, and the host PIN appearing
-  in no file under `public/` and exactly once in this README.
+  or old score bands, dead modules removed, the phases, the landing page, the driver's page (one
+  control, no scrolling or zooming, the shared physics), and the host PIN appearing in no file under
+  `public/` and exactly once in this README.
 - **Hosting:** where the server listens (`HOST`, `--lan`), the client IP behind each proxy
   `TRUST_PROXY` can name and forged headers being ignored, the response headers, a clean stop on
   SIGTERM, and the `Dockerfile`, `render.yaml` and `fly.toml` probing `/api/health` and holding no PIN.
@@ -675,12 +771,14 @@ The suites (`node:test`, no dependencies) cover:
   seam (the file store unchanged; on a fake of a Durable Object's storage the game survives an
   eviction and is written inside the request that changed it), PINs and the rate limit keyed on
   `CF-Connecting-IP` through the adapter, the Worker's configuration (one SQLite Durable Object,
-  assets from `public/` only, no PIN), the deploy scripts, and that importing the server starts
-  nothing.
+  assets from `public/` only, no PIN), the deploy scripts, that importing the server starts
+  nothing, and a short autopilot race through the adapter, classified the same after an eviction.
 - **Browser** (headless Chrome, skipped if Chrome is not installed): from an empty game with no host
   action, a team adds itself on a table iPad, sees the mission card with nothing selected and nothing
   marked, opens and closes the hint without the page moving, locks three dials (the page holds still
   across polls and locks), gets its verdict, and finds it again after a reload; the hub, the
   projector's ladder and ticker show the result; the SA adds an upgrade from a phone; the host
-  controls open behind one masked PIN field, start and reset the timer and run the race; no
-  JavaScript errors.
+  controls open behind one masked PIN field and start and reset the timer; then the race: a team
+  enters from its hub, a driver takes the wheel on a phone and practises, the host starts the race,
+  one car is driven by holding the control while the others run on autopilot, the race classifies
+  itself and the projector shows the podium, the readouts and What we learned; no JavaScript errors.

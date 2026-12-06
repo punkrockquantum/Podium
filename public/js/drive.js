@@ -45,7 +45,7 @@ let practising = false
 /** The last live snapshot: every car's distance and speed, and when it was taken (server time). */
 let snap = null
 let lastSend = 0
-let rejected = 0
+let refused = 0
 /** Where each car was last drawn, so cars glide between snapshots. */
 const shown = new Map()
 
@@ -386,14 +386,14 @@ async function exchange(now) {
   lastSend = now
   try {
     let res
-    if (driving() && raceT() >= 0 && rejected < 5) {
+    if (driving() && raceT() >= 0 && refused < 5) {
       res = await fetch("/api/race/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ team: teamId, token, d: Math.round(mine.dist * 10) / 10, v: Math.round(mine.v * 10) / 10, ft: mine.finishT }) })
       if (res.status === 403) {
         /* The seat is no longer this browser's: watch instead. */
         localStorage.removeItem(seatKey())
         token = ""
       }
-      rejected = res.status === 422 ? rejected + 1 : 0
+      refused = res.status === 422 ? refused + 1 : 0
     } else {
       res = await fetch("/api/race/live", { cache: "no-store" })
     }
@@ -446,7 +446,7 @@ function frame() {
         showHud(draw(now), t)
         const g = entry()
         setText(hud.driveNote, !g ? "This team is not on the grid." : t < 0 ? (driving() ? "Lights out and away we go: hold when the five red lights go out." : "Watching: the autopilot or another device drives this car.")
-          : mine?.finished ? "Finished! Waiting for the others." : driving() ? (t < g.hold ? `FIA start penalty: held for ${g.hold.toFixed(1)} s` : rejected >= 5 ? "Out of step with the race clock: the autopilot has the car." : "") : "Watching")
+          : mine?.finished ? "Finished! Waiting for the others." : driving() ? (t < g.hold ? `FIA start penalty: held for ${g.hold.toFixed(1)} s` : refused >= 5 ? "Out of step with the race clock: the autopilot has the car." : "") : "Watching")
       }
     }
   } catch (err) {
@@ -484,7 +484,7 @@ function render() {
       shape = `race:${state.race.startsAt}`
       setup = carSetup(g.car)
       mine = createCar({ slot: g.slot, hold: g.hold })
-      rejected = 0
+      refused = 0
       shown.clear()
     }
     return

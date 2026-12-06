@@ -115,6 +115,7 @@ first (section 2, step 2), so the account has its `workers.dev` subdomain.
 | Landing page (the four tables) | `https://<your-address>/` |
 | A table iPad | `https://<your-address>/station.html?station=network` (or `oem`, `dc`, `compute`) |
 | Team hub (any device) | `https://<your-address>/station.html` |
+| A driver's phone | `https://<your-address>/drive.html` |
 | Host controls, and each Solutions Architect's view | `https://<your-address>/host.html` |
 | Projector | `https://<your-address>/race.html` |
 
@@ -139,14 +140,16 @@ An update takes about a minute and **keeps the game**: teams, choices, results a
 on. Open screens pick up the new version when they are reloaded.
 
 **Avoid pushing to `main` during an event.** A deploy restarts the game's program for a moment:
-screens may show "Reconnecting" for a few seconds, the wrong-PIN counters start again, and a page
-loaded before the update may not match the new version until it is reloaded.
+screens may show "Reconnecting" for a few seconds, the wrong-PIN counters start again, a page loaded
+before the update may not match the new version until it is reloaded, and during a race the cars
+jump to where the autopilot would have them until their drivers' next reports arrive.
 
 ## 6. What is kept, when a game resets, and how to reset it
 
 | | Kept? |
 | --- | --- |
-| Teams, choices, finished tables, upgrades, the ticker, the timer, the race result | **Kept**: saved in Cloudflare's storage as part of every change. |
+| Teams, choices, finished tables, upgrades, the ticker, the timer, who has entered, who holds each seat, the race's grid, start and result | **Kept**: saved in Cloudflare's storage as part of every change. |
+| The live race while it runs (each driver's last reported position) | In memory only. If it is lost, the race carries on from the saved grid and the clock, and still classifies. |
 | Across an update, or after hours with no visitors | **Kept.** Cloudflare puts the idle game to sleep and wakes it on the next visit, exactly as it was. |
 | A running timer while nobody is watching | It keeps time: the next visit sees the right countdown, or "Time is up". |
 | Wrong-PIN counters and the "too many new teams" counter | Not kept: they start again after an update or a sleep. |
@@ -172,12 +175,12 @@ that matters.
 
 | Limit (free plan) | Cloudflare allows | Podium uses |
 | --- | --- | --- |
-| Requests to the Worker | 100,000 a day, counted from midnight UTC | One per screen per second while the room is playing: **about 54,000 for a 60-minute session with 15 screens.** Loading pages, scripts and styles is free and not counted. |
-| Requests to the game's storage object | 100,000 a day | The same requests, counted again: 54,000 for that session. |
-| Computing time per request | 10 ms | About 0.01–0.1 ms, measured for a full game of ten teams with every table finished (on a development machine, through the same code path). Waking the game from sleep takes about 1 ms. |
+| Requests to the Worker | 100,000 a day, counted from midnight UTC | One per screen per second while the room is playing: **about 54,000 for a 60-minute session with 15 screens.** The race adds **about 8,000** (below), and ten drivers' phones waiting for the start a few thousand more: **about 70,000 for a full session.** Loading pages, scripts and styles is free and not counted. |
+| Requests to the game's storage object | 100,000 a day | The same requests, counted again. |
+| Computing time per request | 10 ms | About 0.01–0.1 ms for ordinary requests, measured for a full game of ten teams with every table finished (on a development machine, through the same code path). Waking the game from sleep takes about 1 ms. The heaviest requests are the first few after the race starts, which work out two cars' autopilot runs each: about 1–2 ms. |
 | Time the game is awake | 13,000 GB-seconds a day, which is about 28 hours for one game | At most 24 hours a day, so this cannot run out. |
-| Writes to storage | 100,000 rows a day | One per change (a team added, a choice locked, an upgrade, the timer): a few hundred in a session. Reading the screen writes nothing. |
-| Stored data | 5 GB in total, 8 MB per saved value | About 13 KB for ten teams with every table finished. |
+| Writes to storage | 100,000 rows a day | One per change (a team added, a choice locked, an upgrade, the timer, an entry, a seat): a few hundred in a session. The whole race is two writes: the grid at the start and the classification at the end. Reading a screen, and the live race, write nothing. |
+| Stored data | 5 GB in total, 8 MB per saved value | About 18 KB for ten teams with every table finished and a classified race. |
 
 **What uses the daily allowance is open screens.** Every open Podium screen asks the game for news
 once a second while things are happening. To keep idle screens from using the allowance up, a screen
@@ -186,8 +189,16 @@ after five minutes every 5 seconds, after twenty minutes every 30 seconds. Any c
 that screen, puts it back to once a second. Fifteen screens left open on an idle game all day use
 about 43,000 requests; the same screens in constant play would reach 100,000 in under two hours.
 
-So, on the free plan: **one 60-minute session a day fits with room to spare; two sessions on the
-same day probably do not.** Close the browser tabs (or the iPad covers) after a session.
+**The race.** For about two and a quarter minutes (eight seconds of lights, three laps, and up to
+twenty seconds for the last cars) each driver's phone sends its car's position four times a second,
+and the projector and anyone watching read the live race about three times a second. With ten
+drivers, a projector and a few spectators that is about 8,000 requests, each a fraction of a
+millisecond of computing. The live race is kept in the game's memory, not in storage: if Cloudflare
+restarted the game mid-race, the cars would carry on from the saved grid and the clock, on
+autopilot until their drivers' next reports arrive.
+
+So, on the free plan: **one 60-minute session with its race fits in a day; two sessions on the same
+day probably do not.** Close the browser tabs (or the iPad covers) after a session.
 
 **What happens when the daily limit is hit.** Cloudflare stops answering the game's requests until
 midnight UTC (midnight in the UK in winter, 1 am in summer). The pages still open, but every screen
