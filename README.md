@@ -528,12 +528,22 @@ afterwards.
 
 ### Cloud hosting
 
-For **one address that never changes and does not need this laptop**, run Podium on a cloud host.
-[HOSTING.md](HOSTING.md) has the click-by-click setup: a `Dockerfile`, a Render Blueprint
-(`render.yaml`) and a Fly.io file (`fly.toml`), the three PIN variables set as secrets on the host,
-what is kept across restarts, and how updates are deployed. Podium needs a host that runs a program
-all the time, as exactly one instance; it cannot go on a static file host. The laptop, the
-background service and the tunnel above keep working as they are.
+For **one address that never changes and does not need this laptop**, Podium runs on Cloudflare: a
+Worker serving `public/` as static files, with one Durable Object that runs this same server and
+keeps the game. [HOSTING.md](HOSTING.md) has the click-by-click setup:
+
+- **from any browser, no laptop:** create a Cloudflare API token, add it and the account id as two
+  repository secrets on GitHub, and run the **Deploy to Cloudflare** workflow from the Actions tab.
+  After that, every push to `main` deploys by itself;
+- **or from the laptop:** `npx wrangler login` once, then `npm run deploy:cloud`.
+
+The address is `https://podium.<your-account-subdomain>.workers.dev`. The game is kept across updates
+and idle periods; it fits Cloudflare's free plan for a session a day (HOSTING.md, section 7, has the
+limits and what happens when one is hit). With no secrets set the hosted game uses the same event
+PIN as the laptop; `wrangler secret put HOST_PIN` (and `LEADER_PIN`, `RACE_PIN`) sets your own.
+`npm run dev:cloud` runs the hosted version locally. The older container files (`Dockerfile`,
+`render.yaml`, `fly.toml`) are still in the repository, not deployed. The laptop, the background
+service and the tunnel above keep working as they are.
 
 ---
 
@@ -566,7 +576,8 @@ background service and the tunnel above keep working as they are.
 
 ```text
 server.mjs               Node HTTP server: static files, JSON API, state, persistence (no dependencies)
-Dockerfile, render.yaml, fly.toml, deploy/   the cloud-hosted environment (HOSTING.md)
+wrangler.jsonc, cloud/   Podium on Cloudflare: Worker, Durable Object store, Fetch adapter, deploy and check scripts (HOSTING.md)
+Dockerfile, render.yaml, fly.toml, deploy/   the container alternative, not deployed (HOSTING.md, section 13)
 public/index.html        landing page            public/station.html   team hub and table iPad
 public/host.html         host controls / SA view  public/race.html     projector and readouts
 public/js/catalog.js     tables, mission cards, targets, caps, dials, upgrades, questions, budget levels (the game data)
@@ -585,9 +596,12 @@ tests/                   node:test suites, and a fixture: a save written by the 
 
 The browser and the server share the same ES modules, so the board an iPad shows is exactly the
 board the server scores. State is one JSON document; every change increments `version`, and clients
-poll `GET /api/state?since=<version>&game=<id>` once a second. Nothing runs in the background: the
-timer expires from the clock when the next request arrives. All persistence goes through one store
-(`fileStore` in `server.mjs`: `load()` and `save(state)`).
+poll `GET /api/state?since=<version>&game=<id>` once a second, slowing down by themselves when
+nothing has changed for a minute or more. Nothing runs in the background: the timer expires from the
+clock when the next request arrives. All persistence goes through one store: `createApp({ store })`
+with `load()` and `save(state)`, which is `fileStore` in `server.mjs` on the laptop and the Durable
+Object's storage on Cloudflare (`cloud/store.mjs`). Importing `server.mjs` starts nothing; only
+`node server.mjs` opens a port.
 
 **The state.** `{ id, version, settings: { budget, stations }, clock, readout, teams, teamSeq, race,
 recent }`. A team is `{ id, name, color, choices, touched, finished, upgrades }`: `choices` holds one
@@ -600,9 +614,9 @@ third dial locks; `upgrades[table] = { id, gain, at, by }`. `recent` is the 12 n
 `x-station: <table>`, and the host PIN works for any table. A PIN travels only in that header or in
 the JSON body of a login or race request: never in an address, a response or a log line. PINs are
 compared in constant time, and failed attempts are rate limited per client IP (`CF-Connecting-IP`
-behind the tunnel). Team routes need no PIN. On a cloud host, `HOST` sets the address to listen on
-and `TRUST_PROXY` names the proxy whose header gives the client IP ([HOSTING.md](HOSTING.md),
-section 11); a forwarded-address header from anywhere else is ignored.
+behind the tunnel, and on Cloudflare). Team routes need no PIN. In a container, `HOST` sets the
+address to listen on and `TRUST_PROXY` names the proxy whose header gives the client IP
+([HOSTING.md](HOSTING.md), section 11); a forwarded-address header from anywhere else is ignored.
 
 | Route | Purpose |
 | --- | --- |
@@ -656,6 +670,13 @@ The suites (`node:test`, no dependencies) cover:
 - **Hosting:** where the server listens (`HOST`, `--lan`), the client IP behind each proxy
   `TRUST_PROXY` can name and forged headers being ignored, the response headers, a clean stop on
   SIGTERM, and the `Dockerfile`, `render.yaml` and `fly.toml` probing `/api/health` and holding no PIN.
+- **Cloud** (plain Node, no Workers runtime): the Fetch adapter against the real Node server (GET,
+  POST with a JSON body, headers, status codes, a 404, a malformed and an oversized body), the store
+  seam (the file store unchanged; on a fake of a Durable Object's storage the game survives an
+  eviction and is written inside the request that changed it), PINs and the rate limit keyed on
+  `CF-Connecting-IP` through the adapter, the Worker's configuration (one SQLite Durable Object,
+  assets from `public/` only, no PIN), the deploy scripts, and that importing the server starts
+  nothing.
 - **Browser** (headless Chrome, skipped if Chrome is not installed): from an empty game with no host
   action, a team adds itself on a table iPad, sees the mission card with nothing selected and nothing
   marked, opens and closes the hint without the page moving, locks three dials (the page holds still

@@ -1,114 +1,228 @@
 # Hosting Podium in the cloud
 
 Podium normally runs on a laptop in the room, and can be shared for testing through a temporary
-tunnel (README, section 9). This page is the third way: **Podium on a cloud host, at one address
-that never changes and does not need the laptop.**
+tunnel (README, section 9). This page is the third way: **Podium on Cloudflare, at one address that
+never changes and does not need the laptop.** It is the same kind of setup TokenQuest used: a
+Cloudflare Worker deployed with `wrangler`.
 
-You do not need to be a developer to follow it. The one-time setup is about ten minutes of clicking
-in a web dashboard.
+You do not need to be a developer to follow it. Everything is prepared in this repository; the one
+step left is yours, because it needs your Cloudflare account. It takes about ten minutes from any
+browser, or two commands on the laptop.
+
+> **Status:** nothing is deployed yet. Podium goes live the first time you follow section 2 or 3.
 
 ## Contents
 
 1. [What you get](#1-what-you-get)
-2. [Choose a plan](#2-choose-a-plan)
-3. [One-time setup on Render](#3-one-time-setup-on-render)
-4. [The address and the four screens](#4-the-address-and-the-four-screens)
-5. [The three PIN variables](#5-the-three-pin-variables)
-6. [Getting a new version](#6-getting-a-new-version)
-7. [What is kept, and how to reset the game](#7-what-is-kept-and-how-to-reset-the-game)
-8. [Checking it and fixing it](#8-checking-it-and-fixing-it)
-9. [Other hosts: Fly.io or any Docker host](#9-other-hosts-flyio-or-any-docker-host)
-10. [The laptop and the tunnel still work](#10-the-laptop-and-the-tunnel-still-work)
+2. [Go live from any browser (no laptop)](#2-go-live-from-any-browser-no-laptop)
+3. [Or go live from the laptop](#3-or-go-live-from-the-laptop)
+4. [The address and the screens](#4-the-address-and-the-screens)
+5. [Updating](#5-updating)
+6. [What is kept, when a game resets, and how to reset it](#6-what-is-kept-when-a-game-resets-and-how-to-reset-it)
+7. [The limits, in plain words](#7-the-limits-in-plain-words)
+8. [The PINs](#8-the-pins)
+9. [Taking it down](#9-taking-it-down)
+10. [Checking it and fixing it](#10-checking-it-and-fixing-it)
 11. [Settings reference](#11-settings-reference)
-12. [Why it is built this way](#12-why-it-is-built-this-way)
+12. [How it is built](#12-how-it-is-built)
+13. [The container alternative (not deployed)](#13-the-container-alternative-not-deployed)
 
 ---
 
 ## 1. What you get
 
-- **One address** such as `https://podium.onrender.com`. It is the same after every restart and every
+- **One address**: `https://podium.<your-account-subdomain>.workers.dev`. It is the same after every
   update, so a link sent to a colleague keeps working.
-- **No laptop.** The game runs on the host's computer, not yours. Closing the lid changes nothing.
-- **The same game.** The landing page, the four table pages, the host controls and the projector are
-  exactly the ones in the README. HTTPS is provided by the host.
+- **No laptop.** The game runs on Cloudflare, not on your computer. Closing the lid changes nothing.
+- **The same game.** The landing page, the team hub, the four table pages, the host controls and the
+  projector are exactly the ones in the README. HTTPS is provided by Cloudflare.
+- **It is free** on Cloudflare's free plan for a session a day ([section 7](#7-the-limits-in-plain-words)
+  has the numbers and what happens at the limit).
+- **The game is kept.** Teams, choices, results and the timer survive updates and idle periods. It
+  resets only when the host taps **Restart the experience**.
 
-Two things to know before you start:
+The laptop, the background service and the tunnel in the README keep working exactly as before:
+this page adds a way to run Podium, it does not replace one.
 
-- **Podium needs a host that runs a program all the time.** It cannot go on a static host (GitHub
-  Pages, Netlify, Vercel or Cloudflare Pages in their plain file-serving form): those only hand out
-  files, and Podium is a small server that keeps the live game and answers every iPad once a second.
-- **It must run as exactly one instance.** The whole game lives in the memory of one running
-  program. Two copies would be two different games. The files in this repo ask for one; never turn on
-  scaling.
+## 2. Go live from any browser (no laptop)
 
-## 2. Choose a plan
+You need: a browser and the GitHub login that owns the Podium repository. Nothing is installed
+anywhere.
 
-| Option | The game after a restart | Cost | Good for |
-| --- | --- | --- | --- |
-| **A. Render, free plan** (what `render.yaml` asks for) | Starts empty. A free service is also stopped when nobody has used it for a while, and takes about a minute to wake. | Free. | Colleagues trying the game; rehearsals. |
-| **B. Render, paid plan with a disk** | Kept. The game is saved on the disk. Never sleeps. | Paid monthly: check the provider's current pricing. | A real event. |
-| **C. Fly.io** (`fly.toml`) | Kept, on a volume. Never sleeps. | Paid by use: check the provider's current pricing. | A real event, if you prefer Fly and are happy to type commands. |
+**A. A Cloudflare account and its account id**
 
-**Recommendation:** start with **A** today, because it costs nothing and gives the stable address at
-once. Move to **B** before an event that matters (it is two small changes, in
-[section 7](#7-what-is-kept-and-how-to-reset-the-game)); the address stays the same.
+1. Go to [dash.cloudflare.com](https://dash.cloudflare.com) and sign up or sign in. The free plan is
+   enough.
+2. In the left menu open **Workers & Pages**. If Cloudflare asks you to choose a `workers.dev`
+   subdomain, pick one (for example your name): it becomes the middle part of Podium's address.
+3. On that page, find **Account ID** (on the right-hand side, or under **Account details**) and copy
+   it. It is a string of 32 letters and digits. It is an identifier, not a password.
 
-About option A, from Render's own description of free services
-([render.com/docs/free](https://render.com/docs/free), read when this page was written; check it
-again): a free web service is stopped after 15 minutes with no visitors, wakes on the next visit in
-about a minute, may be restarted by Render at any time, and has no disk. While any Podium page is
-open in a browser it asks the server for news every second, which counts as a visit, so an open
-screen keeps the game awake.
+**B. An API token that may deploy Workers, limited to that one account**
 
-## 3. One-time setup on Render
+4. Click your profile picture (top right) → **My Profile** → **API Tokens** → **Create Token**.
+5. Next to the template **Edit Cloudflare Workers**, click **Use template**.
+6. Under **Account Resources** choose **Include** → your account (not "All accounts"). Under **Zone
+   Resources** choose **Include** → **All zones from an account** → the same account.
+7. Click **Continue to summary**, then **Create Token**. Copy the token now: Cloudflare shows it only
+   once. Treat it like a password: paste it only into the GitHub secret below, never into a file,
+   a chat or this repository.
 
-You need: a browser, the GitHub login that owns the Podium repo, and three PINs you have chosen
-([section 5](#5-the-three-pin-variables)).
+**C. Give GitHub the two values, as secrets**
 
-1. Go to [dashboard.render.com](https://dashboard.render.com) and sign up or sign in. **Sign in with
-   GitHub** is the quickest, because Render then already knows who you are on GitHub.
-2. Click **New**, then **Blueprint**.
-3. If Render asks to connect GitHub, click **Connect GitHub** (or **Configure account**) and allow it
-   to see the **Podium** repository (`punkrockquantum/Podium`). Choosing "Only select repositories"
-   and ticking Podium is enough.
-4. Pick the **Podium** repository from the list.
-5. Give the Blueprint a name (for example `podium`). For **Branch**, choose the branch that contains
-   the file `render.yaml`: `main` once this work has been merged, `cloud-host` before that.
-6. Render reads `render.yaml` and shows one web service called **podium** on the **Free** plan in
-   **Frankfurt**. It then asks for three values. Type your own PINs:
-   - `HOST_PIN`: the host PIN.
-   - `LEADER_PIN`: the PIN for the Solutions Architects.
-   - `RACE_PIN`: the race password asked for on the projector.
-7. Click **Deploy Blueprint** (the button may read **Apply**). The first build takes a few minutes.
-8. Click the **podium** service. When the latest entry under **Events** says **Deploy live**, the
-   address is shown near the top of the page under the service's name, ending in `.onrender.com`.
-   Open it: you should see the Podium landing page.
-9. Check the PINs took effect: open `/host.html` on that address and sign in with your host PIN.
+8. Open the Podium repository on GitHub → **Settings** → **Secrets and variables** → **Actions** →
+   **New repository secret**.
+9. Add a secret named `CLOUDFLARE_API_TOKEN` with the token as its value.
+10. Add a second secret named `CLOUDFLARE_ACCOUNT_ID` with the account id as its value.
 
-That is all. Nothing needs to be installed on your computer, and no password or PIN is stored in the
-repository.
+**D. Deploy**
 
-## 4. The address and the four screens
+11. Open the repository's **Actions** tab → choose **Deploy to Cloudflare** in the list on the left
+    → **Run workflow** → branch `main` → **Run workflow**.
+12. Wait a minute or two for the green tick. Click the run, then the **deploy** job: the last lines
+    of the **Deploy** step say `Podium is live at: https://podium.<your-account-subdomain>.workers.dev`.
+    The same address is in the run's **Summary**, and in the Cloudflare dashboard under **Workers &
+    Pages** → **podium**.
 
-Render builds the address from the service's name: `https://podium.onrender.com`, or with a few
-extra letters after `podium` if that name is taken. It does not change when the service restarts,
-sleeps, wakes or is updated. It only changes if you delete the service and create a new one.
+That is all. From now on **every push to `main` deploys the new version by itself**
+([section 5](#5-updating)).
+
+If the two secrets are missing, the workflow does nothing and still succeeds, with a notice saying
+so. Nothing is deployed until both are set.
+
+## 3. Or go live from the laptop
+
+You need the Podium folder and Node.js, as for `npm start`. In Terminal, in the Podium folder:
+
+```bash
+npx wrangler login        # once: a browser window opens, click Allow
+npm run deploy:cloud      # deploys, then prints: Podium is live at: https://podium.….workers.dev
+```
+
+`npm run deploy:cloud` asks no questions. If the laptop is not logged in to Cloudflare it says so
+and stops; if the deploy fails it says that and ends with an error. It downloads Cloudflare's tool
+(Wrangler, pinned to version 4) each time through `npx`, so nothing is installed into the folder,
+and it trusts the certificates your computer trusts, which is what an office network that inspects
+HTTPS needs.
+
+The first time on a brand-new Cloudflare account, open **Workers & Pages** in the dashboard once
+first (section 2, step 2), so the account has its `workers.dev` subdomain.
+
+## 4. The address and the screens
 
 | Screen | Address |
 | --- | --- |
 | Landing page (the four tables) | `https://<your-address>/` |
 | A table iPad | `https://<your-address>/station.html?station=network` (or `oem`, `dc`, `compute`) |
-| Host controls | `https://<your-address>/host.html` |
+| Team hub (any device) | `https://<your-address>/station.html` |
+| Host controls, and each Solutions Architect's view | `https://<your-address>/host.html` |
 | Projector | `https://<your-address>/race.html` |
 
-A name of your own (for example `podium.yourcompany.com`) can be added later in the service's
-**Settings**, under **Custom Domains**.
+Cloudflare shortens page addresses by itself (`/station.html` becomes `/station`); both forms work.
 
-## 5. The three PIN variables
+**Anyone who has the address can open the game and add a team.** Everything a team must not do (the
+timer, the race, restart, renaming or removing teams, upgrades) is behind the host PIN
+([section 8](#8-the-pins)). Share the address with the people playing, and restart the experience
+before each session.
 
-**Set all three, to values only your team knows.** The Podium repository is public and contains the
-default PIN, so a hosted game left on the default can be controlled by anyone who reads the code.
-If a variable is missing or empty, the default applies to it.
+A name of your own (for example `podium.yourcompany.com`) can be added later in the Cloudflare
+dashboard under **Workers & Pages** → **podium** → **Settings** → **Domains & Routes**, if the domain
+is on Cloudflare.
+
+## 5. Updating
+
+- **From the browser:** every push to the `main` branch on GitHub deploys by itself, once the two
+  secrets are set. To deploy again without a change, use **Run workflow** as in section 2.
+- **From the laptop:** `npm run deploy:cloud` again.
+
+An update takes about a minute and **keeps the game**: teams, choices, results and the timer carry
+on. Open screens pick up the new version when they are reloaded.
+
+**Avoid pushing to `main` during an event.** A deploy restarts the game's program for a moment:
+screens may show "Reconnecting" for a few seconds, the wrong-PIN counters start again, and a page
+loaded before the update may not match the new version until it is reloaded.
+
+## 6. What is kept, when a game resets, and how to reset it
+
+| | Kept? |
+| --- | --- |
+| Teams, choices, finished tables, upgrades, the ticker, the timer, the race result | **Kept**: saved in Cloudflare's storage as part of every change. |
+| Across an update, or after hours with no visitors | **Kept.** Cloudflare puts the idle game to sleep and wakes it on the next visit, exactly as it was. |
+| A running timer while nobody is watching | It keeps time: the next visit sees the right countdown, or "Time is up". |
+| Wrong-PIN counters and the "too many new teams" counter | Not kept: they start again after an update or a sleep. |
+| The PINs you set as secrets | Kept until you change them. |
+
+**A game resets only when you reset it:**
+
+- **Restart the experience** in the host controls (`/host.html`, behind the host PIN): an empty,
+  open, untimed game. Do this before each session.
+- Deleting the Worker ([section 9](#9-taking-it-down)) deletes the game with it.
+
+There is one game per address. Two groups cannot play at the same time at the same address.
+
+## 7. The limits, in plain words
+
+These are Cloudflare's published limits for the **free plan**, read from its documentation on
+6 December 2026 ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/),
+[Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) and
+[limits](https://developers.cloudflare.com/durable-objects/platform/limits/),
+[static assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)).
+Cloudflare changes them from time to time: check the provider's current pricing before an event
+that matters.
+
+| Limit (free plan) | Cloudflare allows | Podium uses |
+| --- | --- | --- |
+| Requests to the Worker | 100,000 a day, counted from midnight UTC | One per screen per second while the room is playing: **about 54,000 for a 60-minute session with 15 screens.** Loading pages, scripts and styles is free and not counted. |
+| Requests to the game's storage object | 100,000 a day | The same requests, counted again: 54,000 for that session. |
+| Computing time per request | 10 ms | About 0.01–0.1 ms, measured for a full game of ten teams with every table finished (on a development machine, through the same code path). Waking the game from sleep takes about 1 ms. |
+| Time the game is awake | 13,000 GB-seconds a day, which is about 28 hours for one game | At most 24 hours a day, so this cannot run out. |
+| Writes to storage | 100,000 rows a day | One per change (a team added, a choice locked, an upgrade, the timer): a few hundred in a session. Reading the screen writes nothing. |
+| Stored data | 5 GB in total, 8 MB per saved value | About 13 KB for ten teams with every table finished. |
+
+**What uses the daily allowance is open screens.** Every open Podium screen asks the game for news
+once a second while things are happening. To keep idle screens from using the allowance up, a screen
+slows down by itself when nothing in the game has changed: after one minute it asks every 2 seconds,
+after five minutes every 5 seconds, after twenty minutes every 30 seconds. Any change, or a tap on
+that screen, puts it back to once a second. Fifteen screens left open on an idle game all day use
+about 43,000 requests; the same screens in constant play would reach 100,000 in under two hours.
+
+So, on the free plan: **one 60-minute session a day fits with room to spare; two sessions on the
+same day probably do not.** Close the browser tabs (or the iPad covers) after a session.
+
+**What happens when the daily limit is hit.** Cloudflare stops answering the game's requests until
+midnight UTC (midnight in the UK in winter, 1 am in summer). The pages still open, but every screen
+shows "Reconnecting to the game server" and nothing can be played. The game itself is not lost: it
+is all there when the limit resets.
+
+**Your options if that happens, or before a big day:**
+
+1. **Wait** for midnight UTC. Nothing needs doing.
+2. **Upgrade the account to the Workers Paid plan** in the Cloudflare dashboard (**Workers & Pages** →
+   **Plans**). It removes the daily limit and takes effect at once; it was 5 US dollars a month when
+   this page was written. You can go back to the free plan afterwards.
+3. **Run that session from the laptop** instead (`npm run start:lan`, README section 8). The hosted
+   game and the laptop game are separate games.
+4. **Use fewer screens**, or close the ones nobody is looking at.
+
+## 8. The PINs
+
+With no secrets set, the hosted game uses **the same one event PIN as the laptop** for the host, the
+Solutions Architects and the race password: the built-in default described in the README (section
+3). That is the standing choice for this game: one PIN everywhere, told to people in person.
+
+Be aware of what that means for a public address: the repository is public and the default is
+written in it, so **anyone who has both the address and the README could open the host controls**.
+For a session with colleagues that is usually acceptable. If it is not, set your own PINs as
+Cloudflare secrets. They take effect at once and are never written in this repository:
+
+```bash
+npx wrangler secret put HOST_PIN      # asks for the value, without showing it
+npx wrangler secret put LEADER_PIN    # the Solutions Architects
+npx wrangler secret put RACE_PIN      # the race password asked for on the projector
+```
+
+Or, without a laptop: Cloudflare dashboard → **Workers & Pages** → **podium** → **Settings** →
+**Variables and Secrets** → **Add** → type **Secret**, name `HOST_PIN` (then `LEADER_PIN`, `RACE_PIN`).
 
 | Variable | Used for |
 | --- | --- |
@@ -116,174 +230,145 @@ If a variable is missing or empty, the default applies to it.
 | `LEADER_PIN` | The Solutions Architects (one shared PIN; each SA picks their table). |
 | `RACE_PIN` | The race password asked for on the projector. |
 
-- Use 1 to 64 letters, digits, `_` or `-`. The three may be the same value: then there is one PIN to
-  remember, as on the laptop.
-- **Where they live on Render:** the **podium** service, **Environment** in the left menu. To change
-  one, edit its value and click **Save, rebuild, and deploy** (or **Save and deploy**). The game
-  restarts, so do it between sessions.
+- Use 1 to 64 letters, digits, `_` or `-`. A variable that is not set keeps the default.
+- To go back to the default, delete the secret (`npx wrangler secret delete HOST_PIN`, or in the
+  dashboard).
 - Tell people the PIN in person. It is never shown on a screen, in an address or in a log.
-- Ten wrong PINs from one visitor in five minutes lock that visitor out for five minutes.
+- Ten wrong PINs from one visitor in five minutes lock that visitor out for five minutes. On
+  Cloudflare a visitor is identified by the address Cloudflare itself reports, which cannot be forged.
 
-## 6. Getting a new version
+## 9. Taking it down
 
-Updates are **not** automatic, on purpose: a change pushed to GitHub in the middle of a session must
-not restart the game.
+- **From the laptop:** `npx wrangler delete` in the Podium folder, and confirm.
+- **From the browser:** Cloudflare dashboard → **Workers & Pages** → **podium** → **Settings** →
+  **Delete**.
 
-1. Open the **podium** service in the Render dashboard.
-2. Click **Manual Deploy**, then **Deploy latest commit**.
-3. Wait for **Deploy live** (a few minutes).
+Either way the address stops working and **the saved game is deleted with it**. To stop GitHub from
+deploying it again on the next push, also delete the two repository secrets (GitHub → **Settings** →
+**Secrets and variables** → **Actions**), and delete the API token in Cloudflare (**My Profile** →
+**API Tokens**). Deploying again later gives the same address and an empty game.
 
-On the free plan the update starts a fresh, empty game. With a disk (option B) the game carries on
-where it was. Either way, **do not update during a session**: the screens show "Reconnecting to the
-game server" while it restarts.
+## 10. Checking it and fixing it
 
-To go back to the version before, open **Deploys** (or **Events**), find the earlier deploy and
-choose **Rollback**.
+**Is it alive?** Open `https://<your-address>/api/health`. A healthy game answers with one line
+containing `"ok":true`, the number of teams and the phase.
 
-## 7. What is kept, and how to reset the game
+**A fuller check, from the laptop** (it adds a test team, finishes a table, signs the host in and
+removes the team again):
 
-**To empty the game on purpose:** open the host controls (`/host.html`), sign in with the host PIN
-and use **Restart the experience**. This works the same on every host and is the right thing to do
-before the doors open and after testing.
+```bash
+node cloud/check.mjs https://<your-address>
+```
 
-**What survives a restart of the service:**
+**To try the hosted version on the laptop without deploying:** `npm run dev:cloud` runs the same
+Worker locally (it prints its address, normally `http://localhost:8787`). Its game is kept in a
+`.wrangler` folder, which git ignores.
 
-| | Free plan (A) | Paid plan with a disk (B), Fly.io (C) |
-| --- | --- | --- |
-| The address | Kept | Kept |
-| The three PINs | Kept | Kept |
-| Teams, choices, upgrades, the race | **Lost: a fresh game** | Kept (saved after every change) |
-
-On the free plan a restart happens on every update, whenever you change a PIN, when Render restarts
-the service, and after the service has slept. So: do not update during a session, and keep one
-Podium page open from the first team's arrival to the readouts.
-
-**Moving from A to B (keeping the game across restarts):**
-
-1. In `render.yaml`, change `plan: free` to the smallest paid plan (`plan: 0.5c-512mb`; older Render
-   pages call it Starter) and remove the `#` from the four `disk` lines at the bottom. Commit and
-   push. (Ask whoever looks after the repo, or do the same in the dashboard: **Settings**, **Instance
-   Type**, then **Disks**, **Add Disk**, mount path `/data`, size 1 GB.)
-2. Render asks you to confirm the paid plan and adds the disk. The address and the PINs stay.
-
-The game is then saved in the file `/data/state.json` on the disk. A disk belongs to one instance,
-which is what Podium needs anyway.
-
-**Cost.** These notes carry no prices because they change. What is known from the sibling project
-TokenQuest's hosting notes: on Render "persistent disks need a paid instance type (Starter or
-above); the free tier has no disk", and on Fly.io the setup is one small shared machine with a 1 GB
-volume. For amounts, check the provider's current pricing:
-[render.com/pricing](https://render.com/pricing), [fly.io/pricing](https://fly.io/pricing).
-
-## 8. Checking it and fixing it
-
-Open `https://<your-address>/api/health`. A healthy game answers with one line starting
-`{"ok":true,"app":"podium"` and says how many teams there are. Render asks the same question every
-few seconds and restarts the service if it stops answering.
-
-| Symptom | What to do |
+| What you see | What to do |
 | --- | --- |
-| A Render page saying the service is waking up | The free service was asleep. Wait about a minute; the game is new and empty. |
-| The game is suddenly empty | The service restarted or slept (free plan). Use option B for events. |
-| "Wrong PIN" with a PIN you are sure of | Check the three values under **Environment**. A missing value means the default applies. |
+| The **Deploy to Cloudflare** run is green but says "not deployed: the Cloudflare secrets are not set" | Add the two secrets (section 2, steps 8–10) and run it again. |
+| The run fails with "Authentication error" or "not authorized" | The token is wrong, expired, or not limited to the right account. Create a new one from the **Edit Cloudflare Workers** template (section 2, steps 4–7) and replace the secret. |
+| The run fails asking for a `workers.dev` subdomain | Open **Workers & Pages** in the Cloudflare dashboard once and choose one (section 2, step 2). |
+| `npm run deploy:cloud` says "not logged in to Cloudflare" | Run `npx wrangler login` once, then again. |
+| `npx` fails with a certificate error on the office network | Use `npm run deploy:cloud` and `npm run dev:cloud`, which trust the system's certificates, rather than calling `npx wrangler` directly; or deploy from the browser (section 2). |
+| Every screen says "Reconnecting to the game server" | The daily limit ([section 7](#7-the-limits-in-plain-words)), or a deploy in progress. Check `/api/health`. |
+| "Wrong PIN" with a PIN you are sure of | A secret is set to something else. Check **Variables and Secrets** in the dashboard; a secret that is not set means the default applies. |
 | "Too many failed PIN attempts" | Ten wrong PINs from one visitor. Wait five minutes. |
-| The build fails | Open the failed entry under **Events** and read the last lines. Check the Blueprint's branch contains `Dockerfile` and `render.yaml`. |
-| You want it gone | **Settings**, bottom of the page: **Suspend Web Service** (keeps the address for later) or **Delete Web Service**. |
+| The game is empty after an update | It should not be. Check that the address is the same one: a deploy to a different Cloudflare account is a different game. |
 
-The service's **Logs** page shows Podium's start-up lines, including which PIN variables came from
-the environment (never their values) and the line
-`Failed PINs are counted per visitor address: the cf-connecting-ip header (TRUST_PROXY=render)`.
-
-## 9. Other hosts: Fly.io or any Docker host
-
-These need a terminal, so they are for whoever looks after the repo.
-
-**Fly.io** (`fly.toml`: one small machine in London with a 1 GB volume at `/data`; the game is kept
-across restarts). Install the `fly` command and sign in first
-([fly.io/docs](https://fly.io/docs/flyctl/install/)).
-
-```sh
-fly launch --no-deploy --copy-config --name <unique-app-name>   # then set app = "<unique-app-name>" in fly.toml
-fly secrets set HOST_PIN=<the host PIN> LEADER_PIN=<the SA PIN> RACE_PIN=<the race password>
-fly deploy --ha=false                                            # one machine: a volume belongs to one machine
-```
-
-The address is `https://<unique-app-name>.fly.dev`. Update with `fly deploy --ha=false`. Never run
-`fly scale count` above 1.
-
-**Any Docker host, or a test on your own machine** (needs Docker):
-
-```sh
-docker build -t podium .
-docker run --rm -p 8080:8080 -e HOST_PIN -e LEADER_PIN -e RACE_PIN -v podium-data:/data podium
-```
-
-`-e HOST_PIN` passes the value from your shell without writing it anywhere; the game is kept in the
-`podium-data` volume. The image listens on plain HTTP: put it behind something that provides HTTPS
-before sharing it, and set `TRUST_PROXY` to match that proxy ([section 11](#11-settings-reference)).
-
-## 10. The laptop and the tunnel still work
-
-Nothing about the laptop changes. `start.command`, `npm start`, `npm run start:lan`, the background
-service and the Quick Tunnel in the README (sections 8 and 9) behave as before, and none of the
-settings on this page need to be set there.
-
-| | Laptop in the room | Laptop + Quick Tunnel | Cloud host (this page) |
-| --- | --- | --- | --- |
-| Address | `http://<laptop>:8080/` on the room Wi-Fi | A new `trycloudflare.com` address every time the tunnel restarts | One fixed address |
-| Needs the laptop awake | Yes | Yes | No |
-| Needs the internet | No | Yes | Yes |
-| Where the game is saved | `data/state.json` on the laptop | The same | On the host (kept only with a disk) |
-| Best for | The event itself in a room with poor internet | A quick look by one remote colleague | Colleagues testing, remote sessions, events with good internet |
-
-The cloud game and the laptop game are **separate games**: teams added on one do not appear on the
-other. Pick one for a session and give everyone that address.
+Cloudflare's dashboard shows the Worker's requests, errors and logs under **Workers & Pages** →
+**podium**. Podium never logs a PIN.
 
 ## 11. Settings reference
 
-All are environment variables. On Render they are under **Environment**; `render.yaml`, `fly.toml`
-and the `Dockerfile` already set the ones marked "set for you".
+On Cloudflare there is nothing to set: the three PIN secrets are optional (section 8), and the
+Worker tells the game that the visitor's address comes from Cloudflare (`TRUST_PROXY=cloudflare`,
+set in `cloud/game.mjs`, not in the dashboard).
 
-| Variable | Meaning | On a cloud host |
+The settings below are read by `server.mjs` when it runs as an ordinary program: on the laptop, or
+in the container of section 13.
+
+| Variable | What it does | Who sets it |
 | --- | --- | --- |
-| `HOST_PIN`, `LEADER_PIN`, `RACE_PIN` | The three PINs ([section 5](#5-the-three-pin-variables)). | **You set these**, as secrets. |
-| `PORT` | The port to listen on (8080 if unset). | Set for you by the host. |
-| `HOST` | The address to listen on. Must be an IP address; `0.0.0.0` means every interface. Unset: this machine only, or every interface with `--lan`. | Set for you (`0.0.0.0` in the `Dockerfile`). |
-| `DATA_DIR` | The folder for the saved game (`state.json`). | Set for you (`/data`). |
-| `TRUST_PROXY` | Whose word to take for a visitor's address when counting wrong PINs: `render` or `cloudflare` (the `CF-Connecting-IP` header), `fly` (`Fly-Client-IP`), `xff` (the last entry of `X-Forwarded-For`, for a proxy of your own that adds it), or `none` (the connecting address). | Set for you (`render`, `fly`; `none` in the bare image). |
+| `HOST_PIN`, `LEADER_PIN`, `RACE_PIN` | The three PINs ([section 8](#8-the-pins)). | You, as secrets, if you want your own. |
+| `PORT` | The port to listen on (8080 unless set). | The host, or you on the laptop. |
+| `HOST` | The address to listen on. `0.0.0.0` in a container; on the laptop leave it unset. | Set for you in the `Dockerfile`. |
+| `DATA_DIR` | Where `state.json` is kept. | Set for you (`/data` in the container). |
+| `TRUST_PROXY` | Whose word to take for a visitor's address when counting wrong PINs: `cloudflare` or `render` (the `CF-Connecting-IP` header), `fly` (`Fly-Client-IP`), `xff` (the last entry of `X-Forwarded-For`, for a proxy of your own that adds it), or `none` (the connecting address). Unset means the laptop rule: only the tunnel running on the same machine is believed. | Set for you (`cloudflare` in the Worker, `render`, `fly`; `none` in the bare image). |
 
-Why `TRUST_PROXY` exists: behind a host's front door every request reaches Podium from the host's
-own machines, so the visitor's real address arrives in a header. Anyone can type such a header, so
-Podium believes one only when this setting names the front door that writes it, and a misspelt
-value counts as `none`. When it is not set at all (the laptop), Podium uses the connecting address,
-and believes `CF-Connecting-IP` only on connections from the laptop itself, which is how the Quick
-Tunnel arrives. If the header is ever missing, all visitors share one count: the game still works,
-but ten wrong PINs from anyone lock every visitor out of the PIN screens for five minutes.
+A forwarded-address header from anywhere other than the named proxy is ignored, so a visitor cannot
+dodge the wrong-PIN limit by typing one. With `none` behind a proxy, every visitor looks like the
+proxy: the game still works, but ten wrong PINs from anyone lock every visitor out of the PIN screens
+for five minutes.
 
-Podium also sends `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` with every
-response, never lets a browser or proxy store an API answer (`Cache-Control: no-store`), and does
-not allow other websites to call it (no CORS headers).
+## 12. How it is built
 
-## 12. Why it is built this way
+For whoever maintains the code. Podium is one program holding one game in memory, and it is hosted
+without being rewritten:
 
-Podium's sibling project, TokenQuest, was hosted in the cloud as a Cloudflare Worker with a
-Cloudflare database, deployed from the laptop with Cloudflare's command-line tool. That fits a game
-where each player plays alone and only finished scores are stored. Its notes also describe a
-"server" path for a shared, PIN-protected game: a `Dockerfile` plus `render.yaml` and `fly.toml`, on
-"Render, Fly.io, any Docker host".
+- **Static files** (`public/`: the pages, scripts and styles) are Workers Static Assets. They are
+  served by Cloudflare directly and never invoke the Worker. Nothing else is uploaded: not `data/`,
+  not the tests, not the docs. `public/_headers` gives them the same two security headers the Node
+  server sends.
+- **One Worker** (`cloud/worker.mjs`, configured in `wrangler.jsonc`, named `podium`) forwards every
+  `/api/*` request to **one SQLite-backed Durable Object**, always addressed by the same fixed name,
+  so there is exactly one game.
+- **Inside the Durable Object** runs the same game server as on the laptop: `createApp` from
+  `server.mjs` and its `handle(req, res)`. A small adapter (`cloud/adapter.mjs`) turns a Fetch
+  `Request` into the few members `handle` touches and returns a `Response`. It has no dependencies
+  and is tested in plain Node.
+- **Persistence** goes through one seam: `createApp({ store })` with `load()` and `save(state)`. On
+  the laptop the store is the atomic `state.json` (`fileStore` in `server.mjs`), unchanged. In the
+  cloud it is the Durable Object's own storage (`cloud/store.mjs`): read once when the object wakes,
+  written inside every request that changes the game. Cloudflare holds a response until its write is
+  durable, so an eviction at any moment loses nothing, and there is no shutdown hook to rely on.
+- **No background work.** The server has no timers: the countdown expires from the clock when the
+  next request arrives. There are no alarms and no WebSockets, only plain HTTP requests.
+- **Configuration and scripts:** `wrangler.jsonc`; `npm run deploy:cloud` (`cloud/deploy.sh`) and
+  `npm run dev:cloud`, both through `npx --yes wrangler@4` with `NODE_USE_SYSTEM_CA=1`;
+  `.github/workflows/deploy-cloud.yml` for deploying without a laptop; `cloud/check.mjs` for real
+  HTTP checks against a running game. `package.json` has no dependencies and there is no lockfile.
+- **Tests** (`tests/cloud.test.js`, plain `node --test`): the adapter against the real Node server,
+  the store seam, a simulated eviction on a fake of the object's storage, PINs and the rate limit
+  through the adapter, the Worker's configuration, and that importing `server.mjs` starts nothing.
 
-Podium is a shared live game held in one program's memory, so it follows that server path, file for
-file: the same kind of image (official Node on Alpine, no install step, an unprivileged user, a
-health check on `/api/health`), a Render Blueprint with the PINs asked for in the dashboard and
-auto-deploy off, and a Fly.io file with one machine and a volume.
+Podium cannot go on a plain static host (GitHub Pages, or Cloudflare Pages in its file-serving
+form): those only hand out files, and Podium needs one program that keeps the live game.
 
-Running Podium as a Cloudflare Worker like TokenQuest's live site would mean rewriting the server
-around Cloudflare's storage (a Durable Object holding the game). That is a larger piece of work and
-has not been started; the container above needs no change to the game.
+## 13. The container alternative (not deployed)
 
-Things to keep in mind on any public address:
+The repository also holds an earlier way to host Podium, as an ordinary long-running program in a
+container. **It is not deployed anywhere and you do not need it**; it is kept because it works and
+costs nothing to keep. Use it only if you prefer one of these hosts to Cloudflare.
 
-- Anyone who has the address can add a team and play. Share it with the people testing or playing,
-  and use **Restart the experience** afterwards.
-- Everything a team must not do is behind the host PIN, checked by the server on every request.
-- Use the `https://` address only. Render and Fly.io provide it.
+- **`Dockerfile`** (with `deploy/docker-entrypoint.sh` and `.dockerignore`): the official Node image,
+  no `npm install`, runs as an unprivileged user, a health check on `/api/health`, the game saved in
+  `/data`. On any Docker host:
+
+  ```bash
+  docker build -t podium .
+  docker run --rm -p 8080:8080 -e HOST_PIN -e LEADER_PIN -e RACE_PIN -v podium-data:/data podium
+  ```
+
+  `-e HOST_PIN` passes the value from your shell without writing it anywhere. Put it behind HTTPS and
+  set `TRUST_PROXY` to match the proxy in front ([section 11](#11-settings-reference)).
+
+- **`render.yaml`**, a Render Blueprint: at [dashboard.render.com](https://dashboard.render.com) click
+  **New** → **Blueprint**, pick the Podium repository, and type the three PINs when asked. It asks
+  for one web service on the free plan with a health check on `/api/health`, at an address ending in
+  `onrender.com`. On Render's free plan the game starts empty after every restart and the service
+  sleeps when unused; a paid plan with a disk mounted at `/data` keeps it. An update there is a
+  **Manual Deploy** in the dashboard, so a push never restarts a session. For the cost,
+  check the provider's current pricing.
+
+- **`fly.toml`** for Fly.io, with a volume for `/data` and a machine that is never stopped:
+
+  ```bash
+  fly launch --copy-config --no-deploy
+  fly volumes create podium_data --size 1
+  fly secrets set HOST_PIN=<the host PIN> LEADER_PIN=<the SA PIN> RACE_PIN=<the race password>
+  fly deploy
+  ```
+
+Whichever you use, it must run as exactly **one instance**: the whole game lives in the memory of
+one running program, and two copies would be two different games. Never turn on scaling.
