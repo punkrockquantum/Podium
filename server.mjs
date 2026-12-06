@@ -137,7 +137,7 @@ export function blankState() {
 }
 
 /** The shape of a saved race result. A save holding any other shape has its race cleared on load. */
-const RACE_FORMAT = 2
+export const RACE_FORMAT = 2
 const TEAM_KEYS = ["choices", "touched", "finished", "upgrades"]
 
 const blankTeam = (id, name, color) => ({ id, name, color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, {}])) })
