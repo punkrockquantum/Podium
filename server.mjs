@@ -19,12 +19,10 @@ import { join, normalize, extname, dirname, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { networkInterfaces } from "node:os"
 import { isIP } from "node:net"
-import { randomUUID, randomInt, timingSafeEqual, createHash } from "node:crypto"
-import { STATIONS, TEAM_COLORS, SESSION, BUDGET_LEVELS, DEFAULT_BUDGET, MAX_TEAMS, TEAM_NAME_MAX, budgetFor, validChoice, decision, decisionsFor, tablePoints } from "./public/js/catalog.js"
-import { evaluate, effectiveTeam, boardFor, choicesOf } from "./public/js/model.js"
+import { randomUUID, timingSafeEqual, createHash } from "node:crypto"
+import { STATIONS, TEAM_COLORS, SESSION, BUDGET_LEVELS, DEFAULT_BUDGET, MAX_TEAMS, TEAM_NAME_MAX, RECENT_MAX, budgetFor, validChoice, decision, upgrade } from "./public/js/catalog.js"
+import { evaluate, effectiveTeam, boardFor, lockedDials, isFinished, standings } from "./public/js/model.js"
 import { runRace, systemScore } from "./public/js/race.js"
-import { buildPlan } from "./public/js/plandata.js"
-import { PITCH_MS, REJECT_REASON_MAX, lockedDials } from "./public/js/approval.js"
 import { phaseOf, playOpen } from "./public/js/session.js"
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
@@ -129,55 +127,56 @@ export function blankState() {
     settings: { budget: DEFAULT_BUDGET, stations: [...STATION_IDS] },
     clock: openClock(),
     readout: null,
-    tables: {},
-    queues: {},
-    architects: {},
-    pitches: {},
     teams: [],
     /* The last team number handed out: ids are never reused, so an iPad can never mistake a new team for a removed one. */
     teamSeq: 0,
     race: null,
+    /* The latest results, newest first, for the projector's ticker. */
+    recent: [],
   }
 }
 
-const PLAN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-const planId = () => Array.from({ length: 5 }, () => PLAN_ALPHABET[randomInt(PLAN_ALPHABET.length)]).join("")
-const STEPS = ["brief", "tune", "pitch"]
-const TEAM_KEYS = ["choices", "touched", "submitted", "scores", "pitch", "visits", "sims", "plans", "reviews", "briefRead", "attempts", "previous"]
-const dialIds = (station) => decisionsFor(station).map((d) => d.id)
+/** The shape of a saved race result. A save holding any other shape has its race cleared on load. */
+const RACE_FORMAT = 2
+const TEAM_KEYS = ["choices", "touched", "finished", "upgrades"]
 
 const blankTeam = (id, name, color) => ({ id, name, color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, {}])) })
 /** The first of the ten colours no team is using (in order, so the first ten teams get them in order). */
 const freeColor = (teams) => TEAM_COLORS.find((c) => !teams.some((t) => t.color === c)) || TEAM_COLORS[teams.length % TEAM_COLORS.length]
+const plainObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {})
+
+/** What the game records when a table's third choice locks: the board it scored, as it stood. */
+const finishRecord = (board, at) => ({ at, fit: board.fit, seconds: board.seconds, status: board.status, inZone: board.inZone })
 
 /**
- * Bring a saved team up to the one-shot model: every choice is a lock, three locks make a plan
- * (attempt 1), old send-back reviews become "rejected", and a table the team has already played
- * counts as a read brief so play can carry on after an upgrade.
+ * Bring a saved team up to today's game: a table whose three dials hold a choice is finished,
+ * whatever an older game said about its review. Only the team's identity, choices, finish times
+ * and upgrades are kept: queues, pitches, reviews, attempts, "last time" ghosts and read-brief
+ * flags from older saves are dropped.
  */
-function migrateTeam(team, budget) {
-  for (const key of TEAM_KEYS) team[key] = team[key] && typeof team[key] === "object" ? team[key] : {}
+function migrateTeam(saved, budget) {
+  const team = { id: saved.id, name: saved.name, color: saved.color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, { ...plainObject(saved[key]) }])) }
+  /* An old lock-in filled unchosen dials with the standard setup: those count as locked too. */
+  for (const plan of Object.values(plainObject(saved.plans))) for (const [key, value] of Object.entries(plainObject(plan?.choices))) if (team.choices[key] === undefined) team.choices[key] = value
   for (const [key, value] of Object.entries(team.choices)) if (!validChoice(key, value)) delete team.choices[key]
-  for (const [id, plan] of Object.entries(team.plans)) if (!plan?.board || !STATION_IDS.includes(id)) delete team.plans[id]
+  const now = Date.now()
+  const time = (value) => (Number.isFinite(value) && value > 0 ? value : null)
+  for (const key of ["touched", "finished", "upgrades"]) for (const id of Object.keys(team[key])) if (!STATION_IDS.includes(id)) delete team[key][id]
   for (const station of STATION_IDS) {
-    const review = team.reviews[station]
-    if (review?.status === "sentBack") review.status = "rejected"
-    const plan = team.plans[station]
-    /* An old lock-in filled unchosen dials with today's setup: in the one-shot game those count as locked too. */
-    if (plan) for (const [key, value] of Object.entries(plan.choices || {})) if (team.choices[key] === undefined && validChoice(key, value)) team.choices[key] = value
-    const locked = lockedDials(team, station)
-    if (!plan && review?.status !== "approved" && locked.length === dialIds(station).length) {
-      const at = team.submitted[station] || team.touched[station] || Date.now()
-      team.plans[station] = buildPlan(team, station, { id: planId(), at, budget })
-      team.submitted[station] = at
+    if (time(team.touched[station]) === null) delete team.touched[station]
+    if (!isFinished(team, station)) {
+      delete team.finished[station]
+      delete team.upgrades[station]
+      continue
     }
-    if ((team.plans[station] || review) && !team.attempts[station]) team.attempts[station] = review?.status === "rejected" && team.plans[station] ? 2 : 1
-    if (review && !review.attempt) review.attempt = review.status === "rejected" ? 1 : team.attempts[station]
-    if (!team.briefRead[station] && (team.touched[station] || team.plans[station] || review || locked.length)) team.briefRead[station] = team.touched[station] || Date.now()
+    const board = boardFor(station, team.choices, budget)
+    const at = time(team.finished[station]?.at) ?? time(plainObject(saved.submitted)[station]) ?? team.touched[station] ?? now
+    team.finished[station] = finishRecord(board, at)
+    const u = upgrade(station, team.upgrades[station]?.id)
+    if (u && board.inZone) team.upgrades[station] = { id: u.id, gain: u.gain, at: time(team.upgrades[station].at) ?? now, by: oneLine(team.upgrades[station].by, 40) || "Solutions Architect" }
+    else delete team.upgrades[station]
   }
-  delete team.architect
-  delete team.rank
-  delete team.tier
+  return team
 }
 
 /**
@@ -207,58 +206,93 @@ function migrateTeamIdentity(teams, seq) {
   return last
 }
 
-/** Load the saved game; a damaged file is kept aside rather than silently replaced. */
-function loadState(file) {
-  if (!existsSync(file)) return blankState()
+/** The saved ticker: only well-formed entries about teams still in the game, newest first, capped. */
+function migrateRecent(saved, teams) {
+  if (!Array.isArray(saved)) return []
+  return saved
+    .filter((e) => e && Number.isFinite(e.at) && teams.some((t) => t.id === e.team) && STATION_IDS.includes(e.station) && typeof e.kind === "string" && typeof e.text === "string")
+    .map((e) => ({ at: e.at, team: e.team, station: e.station, kind: oneLine(e.kind, 16), text: oneLine(e.text, 160) }))
+    .slice(0, RECENT_MAX)
+}
+
+/**
+ * A saved game brought up to today's shape. Only the game's own keys are kept: a stray key in the
+ * save (say `pins`) never reaches the state or the clients. A race saved by an older version cannot
+ * be shown by this one, so it is cleared exactly as "Clear the race" would: play reopens, untimed,
+ * with every team and choice kept.
+ */
+export function migrateState(saved) {
+  if (!saved || typeof saved !== "object" || !Array.isArray(saved.teams)) throw new Error("not a Podium state file")
+  const base = blankState()
+  const stations = (Array.isArray(saved.settings?.stations) ? saved.settings.stations : []).filter((id) => STATION_IDS.includes(id))
+  const race = saved.race && typeof saved.race === "object" && saved.race.format === RACE_FORMAT ? saved.race : null
+  const staleRace = Boolean(saved.race) && !race
+  const budget = budgetOf(saved.settings?.budget)
+  const teams = saved.teams.filter((team) => team && typeof team === "object").map((team) => ({ ...team }))
+  const teamSeq = migrateTeamIdentity(teams, saved.teamSeq)
+  const loaded = {
+    id: typeof saved.id === "string" && saved.id ? saved.id : base.id,
+    version: Number.isInteger(saved.version) && saved.version > 0 ? saved.version : base.version,
+    settings: { budget, stations: stations.length ? stations : [...STATION_IDS] },
+    clock: staleRace ? openClock() : migrateClock(saved.clock, Boolean(race)),
+    readout: race && saved.readout ? { startedAt: Number(saved.readout.startedAt) || Date.now() } : null,
+    teams: teams.map((team) => migrateTeam(team, budget)),
+    teamSeq,
+    race,
+    recent: [],
+  }
+  loaded.recent = migrateRecent(saved.recent, loaded.teams)
+  return loaded
+}
+
+/**
+ * Where the game is kept: `load()` returns what was saved (or null when nothing was) and
+ * `save(state)` writes it. This is the only place the game touches a disk. The default keeps
+ * `state.json` in `dataDir`, written atomically; a damaged file is set aside, never overwritten.
+ */
+export function fileStore(dataDir) {
+  const file = join(dataDir, "state.json")
+  return {
+    load: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null),
+    save(state) {
+      try {
+        mkdirSync(dataDir, { recursive: true })
+        const tmp = `${file}.${process.pid}.tmp`
+        writeFileSync(tmp, JSON.stringify(state))
+        renameSync(tmp, file)
+      } catch (err) {
+        console.error("[podium] could not save state:", err.message)
+      }
+    },
+    setAside(reason) {
+      const aside = `${file}.damaged-${Date.now()}`
+      try {
+        renameSync(file, aside)
+      } catch {}
+      console.error(`[podium] could not read ${file} (${reason}); kept it as ${aside} and started a blank game`)
+    },
+  }
+}
+
+/** Load the saved game; one that cannot be read is set aside rather than silently replaced. */
+function loadState(store) {
   try {
-    const saved = JSON.parse(readFileSync(file, "utf8"))
-    if (!saved || typeof saved !== "object" || !Array.isArray(saved.teams)) throw new Error("not a Podium state file")
-    const base = blankState()
-    const stations = (saved.settings?.stations || []).filter((id) => STATION_IDS.includes(id))
-    /* Only the game's own keys are loaded: a stray key in the file (say `pins`) never reaches the state or the clients. */
-    const race = saved.race && typeof saved.race === "object" ? saved.race : null
-    const loaded = {
-      id: typeof saved.id === "string" && saved.id ? saved.id : base.id,
-      version: Number.isInteger(saved.version) && saved.version > 0 ? saved.version : base.version,
-      settings: { budget: budgetOf(saved.settings?.budget), stations: stations.length ? stations : [...STATION_IDS] },
-      clock: migrateClock(saved.clock, Boolean(race)),
-      readout: race && saved.readout ? { startedAt: Number(saved.readout.startedAt) || Date.now() } : null,
-      tables: saved.tables || {},
-      queues: saved.queues || {},
-      architects: saved.architects || {},
-      pitches: saved.pitches || {},
-      teams: saved.teams.filter((team) => team && typeof team === "object"),
-      teamSeq: 0,
-      race,
-    }
-    loaded.teamSeq = migrateTeamIdentity(loaded.teams, saved.teamSeq)
-    for (const team of loaded.teams) migrateTeam(team, loaded.settings.budget)
-    return loaded
+    const saved = store.load()
+    return saved === null || saved === undefined ? blankState() : migrateState(saved)
   } catch (err) {
-    const aside = `${file}.damaged-${Date.now()}`
-    try {
-      renameSync(file, aside)
-    } catch {}
-    console.error(`[podium] could not read ${file} (${err.message}); kept it as ${aside} and started a blank game`)
+    store.setAside?.(err.message)
     return blankState()
   }
 }
 
-/** `env` is the process environment (tests pass their own); PINs come from it or the defaults, never from the saved game. */
-export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = {}) {
+/**
+ * `env` is the process environment (tests pass their own); PINs come from it or the defaults, never
+ * from the saved game. `store` is where the game is kept (see fileStore): a cloud host passes its own.
+ */
+export function createApp({ dataDir = join(ROOT, "data"), env = process.env, store = fileStore(dataDir) } = {}) {
   const { host: hostPin, leader: architectPin, race: racePin } = resolvePins(env)
-  const file = join(dataDir, "state.json")
-  let state = loadState(file)
-  const save = () => {
-    try {
-      mkdirSync(dataDir, { recursive: true })
-      const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(state))
-      renameSync(tmp, file)
-    } catch (err) {
-      console.error("[podium] could not save state:", err.message)
-    }
-  }
+  let state = loadState(store)
+  const save = () => store.save(state)
   const bump = () => {
     state.version += 1
     save()
@@ -315,7 +349,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
     clearPinFailures(req)
     return null
   }
-  const architectTitle = (station) => STATIONS.find((s) => s.id === station)?.architect || "Solutions Architect"
+  const stationOf = (id) => STATIONS.find((s) => s.id === id)
   const team = (id) => state.teams.find((t) => t.id === id)
 
   /** New teams per address, in memory: a courtesy limit on a route that needs no PIN. */
@@ -343,21 +377,40 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
   }
 
   /** True once any team has locked a dial: from then on the budget level is fixed, so every board is scored on the same caps. */
-  const anyLock = () => state.teams.some((t) => Object.keys(t.choices).length || Object.keys(t.plans).length || Object.keys(t.reviews).length)
+  const anyLock = () => state.teams.some((t) => Object.keys(t.choices).length)
 
-  /** Heartbeats live in memory only: they change every few seconds and must not rewrite the save file. */
-  const presence = {}
+  /**
+   * The state as every screen polls it, serialised once per version: a poll that finds a change
+   * costs one string splice, and one that finds none is answered before this is touched.
+   */
+  let sent = { id: "", version: 0, json: "" }
+  const stateText = () => {
+    if (sent.id !== state.id || sent.version !== state.version) sent = { id: state.id, version: state.version, json: JSON.stringify(state) }
+    return `${sent.json.slice(0, -1)},"now":${Date.now()}}`
+  }
+  const sendState = (res) => sendText(res, 200, stateText())
 
-  const publicState = () => ({ ...state, now: Date.now() })
-  const queueOf = (station) => (state.queues[station] = state.queues[station] || [])
-  const dropFromQueues = (teamId, station) => {
-    for (const [id, list] of Object.entries(state.queues)) if (!station || id === station) state.queues[id] = list.filter((entry) => entry.team !== teamId)
+  /** The ladder with every table's board, worked out once per version (the race and the upgrade checks read it). */
+  let scored = { id: "", version: 0, rows: [] }
+  const ladder = () => {
+    if (scored.id !== state.id || scored.version !== state.version) scored = { id: state.id, version: state.version, rows: standings(state) }
+    return scored.rows
+  }
+
+  /** One line for the projector's ticker, newest first, capped. */
+  const note = (t, station, kind, text) => {
+    state.recent = [{ at: Date.now(), team: t.id, station, kind, text }, ...state.recent].slice(0, RECENT_MAX)
+  }
+  /** "over the CapEx cap" or "breaks FIA 5.2": why a finished board is not allowed. */
+  const breachWords = (board) => {
+    const b = board.breaches[0]
+    return b.kind === "fia" ? `breaks FIA ${b.rule}` : `${b.title.charAt(0).toLowerCase()}${b.title.slice(1)}`
   }
 
   const routes = {
     "GET /api/state": (req, res, { query }) => {
       if (query.get("since") && Number(query.get("since")) === state.version && query.get("game") === state.id) return send(res, 200, { unchanged: true, id: state.id, version: state.version, now: Date.now() })
-      return send(res, 200, publicState())
+      return sendState(res)
     },
     "POST /api/login": (req, res, { body }) => {
       const pin = String(body?.pin || "")
@@ -366,11 +419,6 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
       if (station && sameSecret(pin, architectPin)) {
         if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Pick the table you are the Solutions Architect for" })
         clearPinFailures(req)
-        /* Signing in is being there: the SA is Available at once, with no toggle to remember. */
-        if (!state.pitches[station] && !state.architects[station]?.available) {
-          state.architects[station] = { available: true, since: Date.now() }
-          bump()
-        }
         return send(res, 200, { role: "architect", station })
       }
       if (sameSecret(pin, hostPin)) {
@@ -408,22 +456,17 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
       if (body?.action === "rename") {
         const checked = checkTeamName(body?.name, t.id)
         if (checked.error) return send(res, checked.status, { error: checked.error })
+        /* Ticker lines start with the team's name: they follow the rename. */
+        for (const e of state.recent) if (e.team === t.id && e.text.startsWith(t.name)) e.text = `${checked.name}${e.text.slice(t.name.length)}`
         t.name = checked.name
       } else if (body?.action === "remove") {
         state.teams = state.teams.filter((x) => x.id !== t.id)
-        dropFromQueues(t.id)
-        for (const [id, seat] of Object.entries(state.tables)) if (seat.team === t.id) delete state.tables[id]
-        for (const [id, pitch] of Object.entries(state.pitches)) {
-          if (pitch.team !== t.id) continue
-          delete state.pitches[id]
-          state.architects[id] = { available: true, since: Date.now() }
-        }
-        delete presence[t.id]
+        state.recent = state.recent.filter((e) => e.team !== t.id)
       } else {
         return send(res, 400, { error: "Rename or remove a team" })
       }
       bump()
-      return send(res, 200, publicState())
+      return sendState(res)
     },
     /** One budget level for everyone. It can change until the first dial is locked, so every board is scored on the same caps. */
     "POST /api/host/budget": (req, res, { body }) => {
@@ -435,10 +478,10 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
         state.settings.budget = level
         bump()
       }
-      return send(res, 200, publicState())
+      return sendState(res)
     },
     /**
-     * The optional timer. start (minutes, default 35) runs it from any point before the race, which
+     * The optional timer. start (minutes, default 40) runs it from any point before the race, which
      * also reopens play after time is up; pause and resume; add moves the end by whole minutes; reset
      * goes back to open, untimed play.
      */
@@ -461,7 +504,6 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
         Object.assign(clock, { status: "paused", remainingMs: Math.max(0, clock.endsAt - now), endsAt: null, pausedAt: now })
       } else if (action === "resume") {
         if (phase !== "paused") return send(res, 409, { error: "The timer is not paused" })
-        for (const seat of Object.values(state.tables)) seat.since += now - (clock.pausedAt || now)
         Object.assign(clock, { status: "running", endsAt: now + (clock.remainingMs || 0), remainingMs: null, pausedAt: null })
       } else if (action === "add") {
         const minutes = numberOf(body?.minutes)
@@ -484,7 +526,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
         return send(res, 400, { error: "Start, pause, resume, add to or reset the timer" })
       }
       bump()
-      return send(res, 200, publicState())
+      return sendState(res)
     },
     /** The host console runs the race on the host PIN alone; the projector asks for the race password. */
     "POST /api/host/race": (req, res, { body }) => {
@@ -506,7 +548,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
         state.readout = { startedAt: Date.now() }
         bump()
       }
-      return send(res, 200, publicState())
+      return sendState(res)
     },
     /** Clearing the race discards its result and reopens play, untimed. */
     "POST /api/host/unrace": (req, res) => {
@@ -515,115 +557,45 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
       state.readout = null
       state.clock = openClock()
       bump()
-      return send(res, 200, publicState())
+      return sendState(res)
     },
-    "POST /api/host/queue": (req, res, { body }) => {
-      if (requireHost(req, res)) return
-      const station = body?.station
-      if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Unknown table" })
-      const list = queueOf(station)
-      const at = list.findIndex((entry) => entry.team === body?.team)
-      const action = body?.action
-      if (action === "clear") state.queues[station] = []
-      else if (at < 0) return send(res, 404, { error: "That team is not in this queue" })
-      else if (action === "up" && at > 0) list.splice(at - 1, 0, ...list.splice(at, 1))
-      else if (action === "down" && at < list.length - 1) list.splice(at + 1, 0, ...list.splice(at, 1))
-      else if (action === "remove") list.splice(at, 1)
-      else if (!["up", "down"].includes(action)) return send(res, 400, { error: "Unknown queue action" })
-      bump()
-      return send(res, 200, publicState())
-    },
-    "POST /api/architect/availability": (req, res, { body }) => {
-      const station = body?.station
-      const blocked = architectBlocked(req, station)
-      if (blocked) return send(res, blocked[0], { error: blocked[1] })
-      const available = Boolean(body?.available)
-      if (available && state.pitches[station]) return send(res, 409, { error: "A pitch is running: approve or reject it first" })
-      state.architects[station] = { available, since: Date.now() }
-      bump()
-      return send(res, 200, { ok: true, architect: state.architects[station] })
-    },
-    "POST /api/architect/pitch": (req, res, { body }) => {
-      const station = body?.station
-      const blocked = architectBlocked(req, station)
-      if (blocked) return send(res, blocked[0], { error: blocked[1] })
-      const now = Date.now()
-      const live = state.pitches[station]
-      if (body?.action === "cancel") {
-        if (!live) return send(res, 409, { error: "No pitch is running at this table" })
-        delete state.pitches[station]
-        state.architects[station] = { available: true, since: now }
-        bump()
-        return send(res, 200, publicState())
-      }
-      if (body?.action !== "start") return send(res, 400, { error: "Start or cancel a pitch" })
-      const t = team(body?.team)
-      if (!t) return send(res, 404, { error: "No such team" })
-      if (live) return send(res, 409, { error: "A pitch is already running at this table" })
-      if (!t.plans[station]) return send(res, 409, { error: "This team has not locked all three choices here" })
-      if (t.reviews[station]?.status === "approved") return send(res, 409, { error: "This design is already approved" })
-      const lockout = reviewBlocked(t, station)
-      if (lockout) return send(res, 409, { error: lockout })
-      state.pitches[station] = { team: t.id, startedAt: now, endsAt: now + PITCH_MS, by: oneLine(body?.by, 40) || architectTitle(station), attempt: t.attempts[station] || 1 }
-      state.architects[station] = { available: false, since: now, busyWith: t.id }
-      bump()
-      return send(res, 200, publicState())
-    },
-    "POST /api/architect/decide": (req, res, { body }) => {
+    /**
+     * The Solutions Architect rewards a strong design: one upgrade per team per table, and only on
+     * a finished table that is in the zone. It adds 1–2% to that table for good. The SA of the
+     * table (PIN plus x-station) or the host may add it, until the race has run.
+     */
+    "POST /api/architect/upgrade": (req, res, { body }) => {
       const station = body?.station
       const blocked = architectBlocked(req, station)
       if (blocked) return send(res, blocked[0], { error: blocked[1] })
       const t = team(body?.team)
       if (!t) return send(res, 404, { error: "No such team" })
-      const live = state.pitches[station]
-      if (!live || live.team !== t.id) return send(res, 409, { error: "Start this team's pitch before deciding" })
-      const verdict = body?.decision
-      if (!["approve", "reject"].includes(verdict)) return send(res, 400, { error: "Approve or reject" })
-      const plan = t.plans[station]
-      if (!plan) return send(res, 409, { error: "This team has not locked all three choices here" })
-      const lockout = reviewBlocked(t, station)
-      if (lockout) return send(res, 409, { error: lockout })
-      const now = Date.now()
-      const attempt = t.attempts[station] || 1
-      const record = { by: oneLine(body?.by, 40) || live.by || architectTitle(station), at: now, startedAt: live.startedAt, durationMs: now - live.startedAt, planId: plan.id, fit: plan.fit, inZone: plan.inZone, attempt }
-      if (verdict === "approve") {
-        const points = tablePoints(plan.fit, true)
-        t.reviews[station] = { status: "approved", ...record, points }
-        t.scores[station] = { total: points, at: now }
-        t.pitch[station] = points
-      } else {
-        // Reject reopens this team's dials at this table only: the picks become "last time" ghosts.
-        t.reviews[station] = { status: "rejected", ...record, reason: oneLine(body?.reason, REJECT_REASON_MAX) }
-        t.previous[station] = Object.fromEntries(lockedDials(t, station).map((id) => [id, t.choices[id]]))
-        for (const id of dialIds(station)) delete t.choices[id]
-        for (const key of ["plans", "submitted", "scores", "pitch"]) delete t[key][station]
-      }
-      delete state.pitches[station]
-      dropFromQueues(t.id, station)
-      state.architects[station] = { available: true, since: now }
+      const u = upgrade(station, body?.upgrade)
+      if (!u) return send(res, 400, { error: "Pick one of this table's upgrades" })
+      if (state.race) return send(res, 409, { error: "The race has run: upgrades are closed" })
+      const result = ladder().find((row) => row.team.id === t.id).tables[station]
+      if (!result?.finished) return send(res, 409, { error: "This team has not finished this table" })
+      if (!result.inZone) return send(res, 409, { error: `This table is not in the zone (${result.board.allowed ? "off target" : breachWords(result.board)}), so it cannot be upgraded` })
+      if (t.upgrades[station]) return send(res, 409, { error: "This team already has its upgrade at this table" })
+      t.upgrades[station] = { id: u.id, gain: u.gain, at: Date.now(), by: oneLine(body?.by, 40) || stationOf(station).architect }
+      note(t, station, "upgrade", `${t.name} earned an upgrade at ${stationOf(station).name}`)
       bump()
-      return send(res, 200, publicState())
-    },
-    "GET /api/presence": (req, res) => {
-      const now = Date.now()
-      return send(res, 200, { now, presence: Object.fromEntries(Object.entries(presence).filter(([, p]) => now - p.at < 10 * 60_000)) })
+      return sendState(res)
     },
     "POST /api/host/reset": (req, res) => {
       if (requireHost(req, res)) return
       state = blankState()
-      for (const key of Object.keys(presence)) delete presence[key]
       teamCreates.clear()
       bump()
-      return send(res, 200, publicState())
+      return sendState(res)
     },
   }
 
   function endPlay(by) {
     Object.assign(state.clock, { status: "ended", endsAt: null, remainingMs: 0, endedAt: Date.now(), endedBy: by })
-    state.tables = {}
   }
 
-  /** The race uses approved tables only: everything else races on the customer's existing setup and scores 0. */
+  /** The race uses finished tables only: everything else races on the standard setup and finds 0.00 s. */
   function startRace(res, body, by) {
     if (state.race) return send(res, 409, { error: "The race has run. The host can clear it to run it again." })
     if (!state.teams.length) return send(res, 400, { error: "No teams yet: the race needs at least one team" })
@@ -631,46 +603,38 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
     if (playOpen(state)) endPlay(by)
     const seed = oneLine(body?.seed, 64) || `${state.id}-${Date.now()}`
     const stations = state.settings.stations
-    state.pitches = {}
-    const entries = state.teams.map((t) => {
+    const entries = ladder().map(({ team: t, tables, seconds }) => {
       const raced = effectiveTeam(t, stations)
       const evaluation = evaluate(raced, state.settings.budget, stations)
-      const pitch = Object.fromEntries(raced.approved.map((id) => [id, t.pitch[id] || 0]))
-      return { id: t.id, name: t.name, color: t.color, pitch, missed: raced.missed, notApproved: raced.notApproved, system: systemScore(evaluation, stations), seconds: evaluation.secondsTotal, evaluation }
+      const pitch = Object.fromEntries(raced.finished.map((id) => [id, tables[id].points]))
+      return { id: t.id, name: t.name, color: t.color, pitch, notPlayed: raced.notPlayed, system: systemScore(evaluation, stations), seconds, evaluation }
     })
-    state.race = { seed, ranAt: Date.now(), ranBy: by, budget: state.settings.budget, result: runRace(entries, seed, stations) }
+    state.race = { format: RACE_FORMAT, seed, ranAt: Date.now(), ranBy: by, budget: state.settings.budget, result: runRace(entries, seed, stations) }
     state.readout = null
     bump()
-    return send(res, 200, publicState())
+    return sendState(res)
   }
 
-  /** Pitching and approval are allowed after time if all three choices were locked before play ended. */
-  function reviewBlocked(t, station) {
-    const lockedInBeforeTime = state.clock.status === "ended" && !state.race && t.plans[station] && t.plans[station].at <= state.clock.endedAt
-    const reason = lockReason(t, station)
-    if (reason && !lockedInBeforeTime) return state.clock.status === "ended" ? "Time is up: this table's three choices were not locked before play ended" : reason
-    return null
+  /** The table's third choice has just locked: it is finished, it scores, and the projector's ticker says so. */
+  function finishTable(t, station) {
+    const board = boardFor(station, t.choices, state.settings.budget)
+    t.finished[station] = finishRecord(board, Date.now())
+    const name = stationOf(station).name
+    if (board.allowed) note(t, station, "found", `${t.name} found ${board.seconds.toFixed(2)} s at ${name}`)
+    else note(t, station, "blocked", `${t.name}: not allowed at ${name}, ${breachWords(board)}`)
   }
 
-  /** Three locked dials make the table's plan: the design the team pitches. Each plan is one attempt. */
-  function lockTable(t, station) {
-    const plan = buildPlan(t, station, { id: planId(), at: Date.now(), budget: state.settings.budget })
-    t.plans[station] = plan
-    t.submitted[station] = plan.at
-    t.attempts[station] = (t.attempts[station] || 0) + 1
-    return plan
-  }
-
-  /** Expire a running timer lazily so a restart or a sleeping Mac still keeps time. Untimed play never expires. */
+  /**
+   * Expire a running timer from the clock, whenever a request arrives: nothing runs in the
+   * background, so a restart, a sleeping laptop or an idle cloud host all keep time the same way.
+   * Untimed play never expires.
+   */
   function tick() {
-    const now = Date.now()
-    if (state.clock.status === "running" && now >= state.clock.endsAt) {
+    if (state.clock.status === "running" && Date.now() >= state.clock.endsAt) {
       endPlay("time")
       bump()
     }
   }
-  const timer = setInterval(tick, 1000)
-  timer.unref?.()
 
   /** Why a team cannot join or change this table right now, or null. Play is open unless time is up or the race has run. */
   function lockReason(t, station) {
@@ -681,53 +645,18 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
   }
 
   const teamRoutes = {
-    checkin: (req, res, t, body) => {
-      const station = body?.station
-      if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Unknown table" })
-      const reason = lockReason(t, station)
-      if (reason) return send(res, 409, { error: reason })
-      const now = Date.now()
-      const here = state.tables[station]
-      if (!here || here.team !== t.id) {
-        for (const [id, seat] of Object.entries(state.tables)) if (seat.team === t.id) delete state.tables[id]
-        state.tables[station] = { team: t.id, since: now }
-        const visit = t.visits[station] || { first: now, count: 0 }
-        t.visits[station] = { ...visit, last: now, count: visit.count + 1 }
-        bump()
-      }
-      return send(res, 200, { ok: true, table: state.tables[station], team: t, version: state.version })
-    },
-    sim: (req, res, t, body) => {
-      const station = body?.station
-      if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Unknown table" })
-      const runs = t.sims[station] || { total: 0 }
-      const board = boardFor(station, choicesOf(t), state.settings.budget)
-      t.sims[station] = { total: runs.total + 1, lastFit: board.fit, lastSeconds: board.seconds, inZone: board.inZone, firstZoneAt: runs.firstZoneAt || (board.inZone ? Date.now() : null), lastAt: Date.now() }
-      bump()
-      return send(res, 200, { ok: true, runs: t.sims[station] })
-    },
-    brief: (req, res, t, body) => {
-      const station = body?.station
-      if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Unknown table" })
-      if (!t.briefRead[station]) {
-        t.briefRead[station] = Date.now()
-        bump()
-      }
-      return send(res, 200, { ok: true, team: t, version: state.version })
-    },
     /**
      * One-shot choices: the first tap on a dial locks it. The server accepts each dial once and
-     * refuses anything else with a clear 409: a dial already locked, a table whose three dials are
-     * locked (or approved), or a brief that has not been read. The third lock builds the plan at
-     * once, so the only thing left is to call the SA. A mixed batch (some accepted, some refused)
-     * answers 207 with the reason per key.
+     * refuses anything else with a clear 409: a dial already locked, or a table whose three dials
+     * are locked. The third lock finishes the table at once: it scores from that moment and can
+     * never change. A mixed batch (some accepted, some refused) answers 207 with the reason per key.
      */
     choices: (req, res, t, body) => {
       const station = body?.station
       if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Unknown table" })
       const reason = lockReason(t, station)
       if (reason) return send(res, 409, { error: reason })
-      const changes = body?.choices && typeof body.choices === "object" ? body.choices : {}
+      const changes = plainObject(body?.choices)
       const rejected = []
       const reasons = {}
       const refuse = (key, why) => {
@@ -735,52 +664,22 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
         reasons[key] = why
       }
       let changed = false
-      for (const [key, value] of Object.entries(changes)) {
+      for (const [key, value] of Object.entries(changes).slice(0, 12)) {
         const d = decision(key)
         if (!d || d.station !== station || !validChoice(key, value)) refuse(key, "That is not a setting on this table")
-        else if (!t.briefRead[station]) refuse(key, "Read the brief first, then tap \u201cI\u2019ve read the brief\u201d to open the decisions")
-        else if (t.reviews[station]?.status === "approved") refuse(key, "The Solutions Architect has approved this design: it cannot change")
-        else if (t.plans[station]) refuse(key, "All three choices are locked: call the Solutions Architect")
-        else if (t.choices[key] !== undefined) refuse(key, "That choice is locked: one tap decides it, and only a rejection by the Solutions Architect reopens it")
+        else if (isFinished(t, station)) refuse(key, "This table is finished: its three choices are final")
+        else if (t.choices[key] !== undefined) refuse(key, "That choice is locked: one tap decides it")
         else {
           t.choices[key] = value
           t.touched[station] = Date.now()
           changed = true
         }
       }
-      if (changed && !t.plans[station] && lockedDials(t, station).length === dialIds(station).length) lockTable(t, station)
+      if (changed && isFinished(t, station)) finishTable(t, station)
       if (changed) bump()
-      const payload = { ok: changed, rejected, reasons, locked: lockedDials(t, station), plan: t.plans[station] || null, attempts: t.attempts[station] || 0, team: t, version: state.version }
+      const payload = { ok: changed, rejected, reasons, locked: lockedDials(t, station), finished: t.finished[station] || null, team: t, version: state.version }
       if (rejected.length && !changed) return send(res, 409, { ...payload, error: reasons[rejected[0]] })
       return send(res, rejected.length ? 207 : 200, payload)
-    },
-    call: (req, res, t, body) => {
-      const station = body?.station
-      if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Unknown table" })
-      if (!t.plans[station]) return send(res, 409, { error: "Lock all three choices before calling the Solutions Architect" })
-      if (t.reviews[station]?.status === "approved") return send(res, 409, { error: "The Solutions Architect has already approved this design" })
-      const blocked = reviewBlocked(t, station)
-      if (blocked) return send(res, 409, { error: blocked })
-      const list = queueOf(station)
-      if (!list.some((entry) => entry.team === t.id)) list.push({ team: t.id, at: Date.now() })
-      bump()
-      return send(res, 200, { ok: true, position: list.findIndex((entry) => entry.team === t.id) + 1, architect: state.architects[station] || { available: false } })
-    },
-    presence: (req, res, t, body) => {
-      const station = STATION_IDS.includes(body?.station) ? body.station : null
-      const step = STEPS.includes(body?.step) ? body.step : null
-      presence[t.id] = { station, step, at: Date.now() }
-      return send(res, 200, { ok: true })
-    },
-    checkout: (req, res, t, body) => {
-      const station = body?.station
-      if (!STATION_IDS.includes(station)) return send(res, 400, { error: "Unknown table" })
-      if (state.tables[station]?.team === t.id) {
-        delete state.tables[station]
-        bump()
-      }
-      delete presence[t.id]
-      return send(res, 200, { ok: true })
     },
   }
 
@@ -790,15 +689,17 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
     try {
       if (url.pathname.startsWith("/api/")) {
         tick()
+        const key = `${req.method} ${url.pathname}`
+        /* The poll every screen sends once a second: answered first, before anything is read or worked out. */
+        if (key === "GET /api/state") return routes[key](req, res, { query })
         let body = null
         if (req.method === "POST") body = await readJson(req)
-        const key = `${req.method} ${url.pathname}`
         if (protectedRoute(key) && pinRateLimited(req)) {
           res.setHeader("retry-after", String(Math.ceil(PIN_FAILURE_WINDOW_MS / 1000)))
           return send(res, 429, { error: "Too many failed PIN attempts. Try again in five minutes." })
         }
         if (routes[key]) return routes[key](req, res, { body, query })
-        const match = url.pathname.match(/^\/api\/teams\/([a-z0-9]{1,8})\/(checkin|brief|sim|choices|call|presence|checkout)$/)
+        const match = url.pathname.match(/^\/api\/teams\/([a-z0-9]{1,8})\/(choices)$/)
         if (match && req.method === "POST") {
           const t = team(match[1])
           if (!t) return send(res, 404, { error: "No such team" })
@@ -815,14 +716,15 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env } = 
     }
   }
 
-  return { handle, save, getState: () => state, close: () => clearInterval(timer) }
+  /* `close` is kept for callers that stop an app: nothing runs in the background, so there is nothing to stop. */
+  return { handle, save, getState: () => state, close: () => {} }
 }
 
-function send(res, status, payload) {
-  const text = JSON.stringify(payload)
+function sendText(res, status, text) {
   res.writeHead(status, { "content-type": TYPES[".json"], "cache-control": "no-store", ...SAFE_HEADERS })
   res.end(text)
 }
+const send = (res, status, payload) => sendText(res, status, JSON.stringify(payload))
 
 function readJson(req) {
   return new Promise((resolve, reject) => {
