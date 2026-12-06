@@ -185,7 +185,9 @@ export function timeAt(timeline, dist) {
     else hi = mid
   }
   const span = samples[hi] - samples[lo]
-  return (lo + (span > 0 ? (dist - samples[lo]) / span : 0)) * SAMPLE_S
+  /* The last stretch of a finished race ends at the finishing time, not on a sample. */
+  const until = hi === samples.length - 1 && timeline.finishT !== null ? timeline.finishT : hi * SAMPLE_S
+  return lo * SAMPLE_S + (span > 0 ? (dist - samples[lo]) / span : 0) * (until - lo * SAMPLE_S)
 }
 
 /**
@@ -199,7 +201,7 @@ export function brakeCue(car, setup) {
   const env = setup.envelope[lap]
   const { ds, n } = TRACK
   const v = Math.max(car.v, 1)
-  /* The cue thinks the car is where it was `cueLateS` ago: a slow link reports late. */
+  /* A slow link reports late: the cue works from where the car was `cueLateS` ago, so its moment to lift comes that much after the right one. */
   const from = car.dist - setup.cueLateS * v
   const reach = Math.ceil(((setup.cueLeadS + setup.cueLateS) * v) / ds) + 1
   for (let k = 0; k <= reach; k++) {
@@ -209,7 +211,8 @@ export function brakeCue(car, setup) {
     let j = i
     while (env[(j + 1) % n] < env[j]) j = (j + 1) % n
     if (setup.cueDrops && j % 2 === 1) return null
-    const inS = Math.max(0, (k * ds) / v - setup.cueLateS)
+    /* One point of warning: the moment to lift is just before the car reaches the point it is too fast for. */
+    const inS = Math.max(0, ((k - 1) * ds) / v)
     return { inS, lift: inS <= 0, target: env[j] }
   }
   return null
