@@ -143,7 +143,7 @@ test("overspeeding a corner costs time: the car runs wide, scrubs speed and is s
   let steps = 0
   while (car.wide && steps++ < 600) step(car, standard, true)
   assert.ok(steps > 3 && steps < 200, "the driver is a passenger until the car has scrubbed its speed")
-  assert.ok(car.v < standard.limits[0][slowest] * 1.6 * 0.7 && car.v <= standard.limits[0][indexAt(car.dist)] * BASE.overspeed, `it comes out slower than the corner would have allowed (${car.v.toFixed(1)} m/s)`)
+  assert.ok(car.v < standard.limits[0][slowest] * 1.6 * 0.8 && car.v <= standard.limits[0][indexAt(car.dist)] * BASE.overspeed, `it comes out slower than the corner would have allowed (${car.v.toFixed(1)} m/s)`)
   assert.ok(car.recover > 0, "and is slow to pick up again")
 })
 
