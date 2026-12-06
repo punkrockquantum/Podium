@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import * as C from "../public/js/catalog.js"
 import { allBoards, tableResult } from "../public/js/model.js"
 import { TRACK, LAP_M, SPACING_M, indexAt, pointAt } from "../public/js/track.js"
-import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, SAMPLE_S, carSetup, createCar, step, autopilot, perfect, simulate, distanceAt, timeAt, brakeCue, lapInfo, topSpeed } from "../public/js/physics.js"
+import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, carSetup, createCar, step, autopilot, perfect, simulate, distanceAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
 import { ATTRIBUTES, attributeFor, carFor, carLine, startHold, ZONE_PCT, OFF_PCT_MAX, BREACH_PCT } from "../public/js/car.js"
 import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, runningOrder, POINTS, START_LEAD_MS, LIGHTS, DROP_S, FINISH_GRACE_S, CEILING_PACE, CEILING_M } from "../public/js/raceday.js"
 import { podium, readoutFor } from "../public/js/report.js"
@@ -69,9 +69,6 @@ test("the physics is one fixed-step, deterministic simulation: a lap completes, 
   assert.equal(distanceAt(standardRun, -3), -GRID_GAP_M, "before lights out the car waits on its slot")
   assert.equal(distanceAt(standardRun, standardRun.finishT + 5), RACE_M)
   for (const t of [1, 7.3, 40, 77.77, standardRun.finishT - 0.1]) assert.ok(Math.abs(timeAt(standardRun, distanceAt(standardRun, t)) - t) < 0.02, `time and distance agree at ${t} s`)
-  assert.deepEqual(lapInfo(-5), { lap: 1, of: 3, share: 0 })
-  assert.equal(lapInfo(LAP_M * 1.5).lap, 2)
-  assert.equal(lapInfo(RACE_M + 10).lap, 3)
 
   /* Stepping a car by hand is the same simulation. */
   const car = createCar({ slot: 1 })

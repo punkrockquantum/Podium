@@ -217,9 +217,3 @@ export function brakeCue(car, setup) {
   }
   return null
 }
-
-/** The lap a car is on (1-based, capped at the race's last lap) and its share of that lap, for a timing screen. */
-export function lapInfo(dist) {
-  const lap = lapOf(dist)
-  return { lap: lap + 1, of: RACE_LAPS, share: clamp((dist - lap * LAP_M) / LAP_M, 0, 1) }
-}

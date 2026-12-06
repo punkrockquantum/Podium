@@ -36,7 +36,7 @@ const host = (path, body) => call(path, body, { "x-pin": pin })
 
 const health = await call("/api/health")
 check(health.status === 200 && health.json?.app === "podium", `GET /api/health answers (phase ${health.json?.phase})`)
-for (const page of ["/", "/station.html", "/host.html", "/race.html"]) {
+for (const page of ["/", "/station.html", "/host.html", "/race.html", "/drive.html"]) {
   const res = await call(page)
   check(res.status === 200 && /<title>Podium/.test(res.text), `GET ${page} is a Podium page`)
 }
@@ -70,6 +70,8 @@ if (flags.has("--expect-team")) {
   const same = await call(`/api/state?since=${state.version}&game=${state.id}`)
   check(same.json?.unchanged === true, "an unchanged poll is answered without the state")
 }
+const live = await call("/api/race/live")
+check(live.status === 200 && typeof live.json?.on === "boolean", "the live race endpoint answers")
 if (flags.has("--keep")) {
   console.log(`left the team "${TEAM}" in the game`)
 } else if (team) {

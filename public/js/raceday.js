@@ -7,7 +7,6 @@
  * its grid entry alone (physics.js is deterministic), so a car nobody drives, a car whose driver
  * drops out, and a server that forgot its live snapshot mid-race all still give one classification.
  */
-import * as C from "./catalog.js"
 import { standings } from "./model.js"
 import { carFor } from "./car.js"
 import { carSetup, simulate, distanceAt, timeAt, topSpeed, RACE_M, RACE_LAPS, GRID_GAP_M, MAX_RACE_S } from "./physics.js"
@@ -125,12 +124,3 @@ export function classify(grid, cars) {
 export function runningOrder(cars) {
   return [...cars].sort((a, b) => (a.f === null) - (b.f === null) || (a.f ?? 0) - (b.f ?? 0) || b.d - a.d).map((c, i) => ({ ...c, position: i + 1, lap: c.f !== null ? RACE_LAPS : Math.min(RACE_LAPS, Math.max(1, Math.floor(Math.max(0, c.d) / LAP_M) + 1)) }))
 }
-
-/** A team's championship score: its table points plus four times its race points. */
-export const scoreOf = (g, row) => (g?.points || 0) + (row?.racePoints || 0) * RACE_POINT_MULT
-
-/** The seconds a car is held after lights out, in words for a screen ("held 1.5 s at the start"), or "". */
-export const holdWords = (hold) => (hold ? `held ${hold.toFixed(1)} s at the start (FIA)` : "")
-
-/** Station ids, for callers that only have a state. */
-export const stationIds = (state) => state?.settings?.stations || C.STATIONS.map((s) => s.id)

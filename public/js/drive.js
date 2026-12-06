@@ -13,6 +13,7 @@ import { carSetup, createCar, step, autopilot, brakeCue, DT, RACE_M, RACE_LAPS }
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
 import { runningOrder, LIGHTS } from "/js/raceday.js"
+import { raceTime } from "/js/report.js"
 import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, button, patchSlot, setText, WORDS } from "/js/ui.js"
 
 installErrorLogging("driver")
@@ -167,7 +168,7 @@ function renderResult(t) {
   const key = `result:${t.id}:${state.race.startsAt}`
   if (shape === key) return
   shape = key
-  const time = row?.time === null || !row ? "did not finish" : `${Math.floor(row.time / 60)}:${(row.time % 60).toFixed(2).padStart(5, "0")}`
+  const time = raceTime(row?.time)
   app.replaceChildren(el("div", { class: "workspace-single" }, el("section", { class: "panel drive-lobby", id: "driveResult" },
     el("div", { class: "hub-team" }, el("i", { style: `background:${t.color}` }), el("h2", {}, t.name)),
     row ? el("div", { class: "hub-stats" },
