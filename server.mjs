@@ -24,7 +24,7 @@ import { isIP } from "node:net"
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from "node:crypto"
 import { STATIONS, TEAM_COLORS, SESSION, BUDGET_LEVELS, DEFAULT_BUDGET, MAX_TEAMS, TEAM_NAME_MAX, RECENT_MAX, budgetFor, validChoice, decision, upgrade } from "./public/js/catalog.js"
 import { boardFor, lockedDials, isFinished, finishedStations, standings } from "./public/js/model.js"
-import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS } from "./public/js/raceday.js"
+import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS, DROP_S } from "./public/js/raceday.js"
 import { RACE_M as RACE_DISTANCE } from "./public/js/physics.js"
 import { phaseOf, playOpen } from "./public/js/session.js"
 
@@ -476,7 +476,10 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     const race = state.race
     if (!race) return { now, on: false }
     if (race.result) return { now, on: true, done: true, startsAt: race.startsAt }
-    return { now, on: true, done: false, startsAt: race.startsAt, cars: carsAt(raceSeconds(now)).map((c) => ({ id: c.id, d: Math.round(c.d * 10) / 10, v: Math.round(c.v * 10) / 10, f: c.f, m: c.m, ...(c.at === undefined ? {} : { at: c.at }) })) }
+    const t = raceSeconds(now)
+    /* Until a seated driver's first report is due, the car is the driver's: on the grid and off the line. */
+    const seated = (c) => c.m === "a" && t <= DROP_S && Boolean(state.seats[c.id]) && !liveRace().reports.has(c.id)
+    return { now, on: true, done: false, startsAt: race.startsAt, cars: carsAt(t).map((c) => ({ id: c.id, d: Math.round(c.d * 10) / 10, v: Math.round(c.v * 10) / 10, f: c.f, m: seated(c) ? "d" : c.m, ...(c.at === undefined ? {} : { at: c.at }) })) }
   }
   const seatHash = (token) => createHash("sha256").update(String(token ?? "")).digest("hex")
   const holdsSeat = (teamId, token) => Boolean(state.seats[teamId]) && typeof token === "string" && token.length <= 64 && sameSecret(seatHash(token), state.seats[teamId].hash)

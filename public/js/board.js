@@ -255,10 +255,12 @@ export function createBoard({ stationId, budget = C.DEFAULT_BUDGET, interactive 
   return { el: node, update, board: () => current }
 }
 
-/** A readout thumbnail: the final scene with its seconds, the table's FIT and three target ticks. */
+/** A readout thumbnail: the final scene with its seconds, the table's FIT and three target ticks. A table that was not played is just its name and that it stayed on the standard setup. */
 export function boardThumb(rb) {
-  return el("div", { class: `thumb${rb.finished ? "" : " standard"}`, style: `--table:${rb.color}`, "data-station": rb.station },
-    rb.board ? sceneThumb(rb.board) : null,
-    el("div", { class: "thumb-head" }, miniFit(rb.fit, { status: rb.status, grey: !rb.finished, size: 44 }), el("div", {}, el("b", {}, rb.name), el("span", { class: "small muted" }, rb.story))),
+  if (!rb.finished) return el("div", { class: "thumb standard", style: `--table:${rb.color}`, "data-station": rb.station },
+    el("div", { class: "thumb-head" }, miniFit(NaN, { grey: true, size: 44 }), el("div", {}, el("b", {}, rb.name), el("span", { class: "small muted" }, rb.story))))
+  return el("div", { class: "thumb", style: `--table:${rb.color}`, "data-station": rb.station },
+    sceneThumb(rb.board),
+    el("div", { class: "thumb-head" }, miniFit(rb.fit, { status: rb.status, size: 44 }), el("div", {}, el("b", {}, rb.name), el("span", { class: "small muted" }, rb.story))),
     el("ul", {}, rb.targets.map((t) => el("li", { class: t.ok ? "ok" : "bad" }, `${t.ok ? "✓" : "✗"} ${t.name}: ${t.display}`))))
 }

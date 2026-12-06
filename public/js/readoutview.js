@@ -1,28 +1,31 @@
-/** One team's readout as a single, screenshot-friendly card (race page, projector, demo mode). */
+/** One team's readout as a single, screenshot-friendly card (race page, projector). */
 import { el, WORDS } from "./ui.js"
 import { boardThumb } from "./board.js"
+import { carBars } from "./carview.js"
+import { raceTime } from "./report.js"
+import { RACE_POINT_MULT } from "./raceday.js"
 
 const ordinal = (n) => (n ? `P${n}` : "—")
 
-export function readoutCard(readout, { compact = false } = {}) {
+export function readoutCard(readout) {
   const { team, result } = readout
-  const incidents = compact ? readout.incidents.slice(0, 4) : readout.incidents.slice(0, 8)
-  return el("div", { class: `readout${compact ? " compact" : ""}`, id: `readout-${team.id}`, "data-team": team.id, style: `--team:${team.color}` },
+  return el("div", { class: "readout", id: `readout-${team.id}`, "data-team": team.id, style: `--team:${team.color}` },
     el("header", { class: "readout-head" },
       el("i", { style: `background:${team.color}` }),
-      el("div", {}, el("h2", {}, team.name), el("span", { class: "muted small" }, `${readout.result.finished} of ${readout.boards.length} tables finished`)),
+      el("div", {}, el("h2", {}, team.name), el("span", { class: "muted small" }, `${result.finished} of ${readout.boards.length} tables finished`)),
       el("div", { class: "readout-result" },
         el("div", { class: "readout-seconds" }, el("b", {}, `${result.seconds.toFixed(2)} s`), el("span", {}, "found per lap")),
         el("div", {}, el("b", {}, ordinal(result.position)), el("span", {}, `race of ${result.of}`)),
-        el("div", {}, el("b", {}, ordinal(result.championship)), el("span", {}, "championship")),
-        el("div", {}, el("b", {}, result.points), el("span", {}, "points")))),
+        el("div", {}, el("b", {}, ordinal(result.grid)), el("span", {}, "on the grid")),
+        el("div", {}, el("b", {}, raceTime(result.time)), el("span", {}, result.driver ? "driven" : "on autopilot")))),
     el("p", { class: "readout-summary", id: `summary-${team.id}` }, readout.summary),
-    el("p", { class: "small muted readout-points" }, `${result.tablePoints} table points + ${result.racePoints} race points × 4${result.penaltyPoints ? ` − ${result.penaltyPoints} FIA penalty points` : ""}.`),
+    el("p", { class: "small muted readout-points" }, `${result.tablePoints} table points + ${result.racePoints} race points × ${RACE_POINT_MULT} = ${result.points} points.`),
+    el("div", { class: "readout-car" },
+      el("div", {}, el("h3", {}, "The car you built"), el("p", { class: "readout-carline", id: `carline-${team.id}` }, readout.carLine)),
+      carBars(readout.car, { id: `car-${team.id}` })),
     el("div", { class: "thumbs", id: `thumbs-${team.id}` }, readout.boards.map(boardThumb)),
     readout.boards.some((b) => !b.finished) ? el("p", { class: "small muted" }, `Grey tables were not played, so they raced on ${WORDS.standardSetup.toLowerCase()}.`) : null,
     el("div", { class: "readout-cols" },
       el("section", { class: "went-well" }, el("h3", {}, "What went well"), el("ul", {}, readout.wentWell.map((line) => el("li", {}, line)))),
-      el("section", { class: "could-do" }, el("h3", {}, "What you could have done differently"), el("ul", {}, readout.couldDo.map((tip) => el("li", {}, tip.text))))),
-    el("section", { class: "readout-incidents" }, el("h3", {}, "Race incidents"),
-      incidents.length ? el("ul", {}, incidents.map((e) => el("li", { class: `ev ${e.kind}` }, `${e.lap ? `L${e.lap} · ` : ""}${e.text}`))) : el("p", { class: "muted small" }, "A quiet race: nothing went wrong.")))
+      el("section", { class: "could-do" }, el("h3", {}, "What you could have done differently"), el("ul", {}, readout.couldDo.map((tip) => el("li", {}, tip.text))))))
 }

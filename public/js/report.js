@@ -1,19 +1,27 @@
 /**
- * The per-team readout after the race: the result, the lessons the team achieved, what to do
- * differently (naming the dial, the better setting, why, and the provider's role), the race
- * incidents and a thumbnail of every board the race used. Also "What we learned": the four
- * principles with how the room did on each. Pure: the race screen, the host and the tests share it.
+ * The per-team readout after the race: the result, the car the tables built, the lessons the team
+ * achieved, what to do differently (naming the dial, the better setting, why, and the provider's
+ * role) and a thumbnail of every board. Also "What we learned": the four principles with how the
+ * room did on each. Pure: the race screen, the host and the tests share it.
  */
 import * as C from "./catalog.js"
 import { boardFor, tableResult, betterSetup } from "./model.js"
+import { carFor, carLine } from "./car.js"
+import { RACE_POINT_MULT } from "./raceday.js"
 
 const stationOf = (id) => C.byId(C.STATIONS, id)
 
-/** The top three of the championship, in podium order: 2nd (left), 1st (centre), 3rd (right). */
+/** The first three of the race, in podium order: 2nd (left), 1st (centre), 3rd (right). `race` is the saved race: its grid and its result. */
 export function podium(race) {
-  const top = (race?.standings || []).slice(0, 3).map((s, i) => ({ ...s, place: i + 1 }))
+  const top = (race?.result?.classification || []).slice(0, 3).map((row) => {
+    const g = race.grid.find((x) => x.id === row.id)
+    return { id: row.id, name: g.name, color: g.color, place: row.position, time: row.time, grid: row.grid, driver: row.driver }
+  })
   return [top[1], top[0], top[2]].filter(Boolean)
 }
+
+/** A race time as m:ss.cc, or "did not finish". */
+export const raceTime = (seconds) => (seconds === null || seconds === undefined ? "did not finish" : `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0")}`)
 
 /** What happened at one table, in one line: finished (and how), part-way, or not played. */
 export function tableStory(team, id, budget = C.DEFAULT_BUDGET) {
@@ -56,15 +64,7 @@ export function suggestionsFor(team, stationIds = C.STATIONS.map((s) => s.id), b
   return out
 }
 
-const GOOD_INCIDENT = {
-  fibreSafe: "The satellite backup kept you online through the fibre cut.",
-  heatSafe: "Your cooling and 85% power cap kept you stable in the heat spike.",
-  cache: "Your flash cache answered what-ifs instantly and brought the stop forward.",
-  edge: "Your garage edge cache kept telemetry flowing through a link blip.",
-  node: "4-hour support had a failed node back before the race.",
-}
-
-/** The lessons achieved: every finished table in the zone, upgrades, then good moments from the race. */
+/** The lessons achieved: every finished table in the zone, upgrades, then how the race went. */
 export function positivesFor(team, row, race, stationIds = C.STATIONS.map((s) => s.id), budget = C.DEFAULT_BUDGET) {
   const out = []
   const tables = stationIds.map((id) => tableResult(team, id, budget))
@@ -72,24 +72,14 @@ export function positivesFor(team, row, race, stationIds = C.STATIONS.map((s) =>
   for (const t of lessons.slice(0, 3)) out.push(`${stationOf(t.station).name} in the zone (${t.seconds.toFixed(2)} s per lap, FIT ${t.fit}): ${stationOf(t.station).lesson.why}`)
   const upgraded = tables.filter((t) => t.upgrade)
   if (out.length < 3 && upgraded.length) out.push(`${stationOf(upgraded[0].station).name}: you made your case and your SA added ${C.upgradeLabel(upgraded[0].upgrade)}.`)
-  for (const inc of row?.incidents || []) {
-    if (out.length >= 3) break
-    const text = inc.good ? GOOD_INCIDENT[inc.id] : null
-    if (text && !out.includes(text)) out.push(text)
-  }
+  if (out.length < 3 && row && row.position < row.grid) out.push(`Gained ${row.grid - row.position} place${row.grid - row.position === 1 ? "" : "s"} from the grid${row.driver ? " with a driver at the wheel" : ""}.`)
+  if (out.length < 3 && row?.position === 1) out.push("Won the race.")
   const done = tables.filter((t) => t.finished).length
   if (out.length < 2 && done) out.push(`${done} of ${stationIds.length} tables finished.`)
-  if (out.length < 3 && row?.underSC) out.push("Your pit wall reacted to the Safety Car and pitted cheaply.")
-  if (out.length < 3 && row && !row.caught.length) out.push("A clean FIA audit: no penalty points.")
-  if (out.length < 2 && row?.position && row.position < row.grid) out.push(`Gained ${row.grid - row.position} place${row.grid - row.position === 1 ? "" : "s"} from the grid.`)
-  if (out.length < 2 && row) out.push(`Finished the race in P${row.position} of ${race.results.length}.`)
+  if (out.length < 2 && row?.driver) out.push("One of you took the wheel instead of leaving it to the autopilot.")
+  if (out.length < 2 && row) out.push(`Finished the race in P${row.position} of ${race.result.classification.length}.`)
   if (out.length < 2) out.push("You took part in every phase of the session.")
   return out.slice(0, 3)
-}
-
-/** The race incidents and FIA penalties that touched this team, in lap order. */
-export function incidentsFor(teamId, race) {
-  return (race?.events || []).filter((e) => e.team === teamId && ["bad", "good", "penalty"].includes(e.kind)).map((e) => ({ lap: e.lap, kind: e.kind, text: e.text, lesson: e.lesson || null, station: e.station || null }))
 }
 
 /** The board the race used for each table: the team's own once finished, otherwise the standard setup. */
@@ -101,21 +91,25 @@ export function racedBoards(team, stationIds = C.STATIONS.map((s) => s.id), budg
   })
 }
 
-/** The full readout for one team. */
+/** The full readout for one team. `race` is the saved race: the grid it started from and its classification. */
 export function readoutFor(team, race, stationIds = C.STATIONS.map((s) => s.id), budget = C.DEFAULT_BUDGET) {
-  const row = race.results.find((r) => r.id === team.id)
-  const champ = race.standings.findIndex((s) => s.id === team.id) + 1
+  const rows = race.result.classification
+  const row = rows.find((r) => r.id === team.id) || null
+  const g = race.grid.find((x) => x.id === team.id) || null
   const boards = racedBoards(team, stationIds, budget)
-  const seconds = Number.isFinite(row?.found) ? row.found : Math.round(boards.reduce((sum, b) => sum + b.seconds, 0) * 100) / 100
-  const said = row ? `P${row.position} of ${race.results.length}${row.position === 1 ? ", a win" : ""} and ${row.score} points` : "no result"
+  const seconds = g ? g.seconds : Math.round(boards.reduce((sum, b) => sum + b.seconds, 0) * 100) / 100
+  const tablePoints = g?.points || 0
+  const racePoints = row?.racePoints || 0
+  const said = row ? `finished P${row.position} of ${rows.length}${row.position === 1 ? ", a win" : ""}${row.driver ? "" : " on autopilot"}` : "did not race"
   return {
     team: { id: team.id, name: team.name, color: team.color },
-    summary: `You found ${seconds.toFixed(2)} s per lap; the race said ${said}.`,
-    result: { seconds, position: row?.position ?? null, of: race.results.length, championship: champ || null, points: row?.score ?? 0, racePoints: row?.racePoints ?? 0, tablePoints: row?.pitch ?? 0, penaltyPoints: row?.penaltyPoints ?? 0, finished: boards.filter((b) => b.finished).length },
+    summary: `You found ${seconds.toFixed(2)} s per lap and started P${row?.grid ?? "–"}; you ${said}.`,
+    result: { seconds, position: row?.position ?? null, of: rows.length, grid: row?.grid ?? null, time: row?.time ?? null, driver: Boolean(row?.driver), points: tablePoints + racePoints * RACE_POINT_MULT, racePoints, tablePoints, finished: boards.filter((b) => b.finished).length },
+    car: carFor(team, budget, stationIds),
+    carLine: carLine(team.id, race.grid),
     boards,
     wentWell: positivesFor(team, row, race, stationIds, budget),
     couldDo: suggestionsFor(team, stationIds, budget),
-    incidents: incidentsFor(team.id, race),
   }
 }
 
