@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="data:," />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Podium · Drive</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body class="drive-page">
+  <header class="topbar station-head">
+    <a class="brand" href="/" aria-label="Podium home"><b>PODIUM</b></a>
+    <div class="station-title"><h1 id="driveTitle">Drive</h1><span id="driveSub">One driver per team</span></div>
+    <div class="tools" id="tools"></div>
+  </header>
+  <div id="app"></div>
+  <!-- The driving view: one canvas, one control. Hold anywhere to accelerate, release to brake. -->
+  <div class="drive-view hidden" id="driveView" aria-label="Driving view: hold anywhere to accelerate, release to brake">
+    <canvas id="road"></canvas>
+    <div class="hud hud-top">
+      <div class="hud-box"><b id="hudPos">P–</b><span id="hudOf">of –</span></div>
+      <div class="hud-box"><b id="hudLap">Lap –</b><span id="hudGap">&nbsp;</span></div>
+      <div class="hud-box"><b id="hudSpeed">0</b><span>km/h</span></div>
+    </div>
+    <div class="lights hidden" id="lights" aria-live="polite"><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="cue hidden" id="cue" role="status"><b id="cueWord"></b><span id="cueSub"></span><i id="cueBar"></i></div>
+    <div class="drive-note" id="driveNote"></div>
+    <canvas id="miniMap" width="150" height="100" aria-hidden="true"></canvas>
+    <button class="btn small-btn drive-exit hidden" id="driveExit" type="button">Stop practising</button>
+  </div>
+  <script>
+    if (location.protocol === "file:") document.body.innerHTML = '<div style="font:18px/1.5 -apple-system,sans-serif;max-width:640px;margin:12vh auto;padding:24px;color:#eee;background:#15171c;border-radius:12px"><h1 style="margin-top:0">Podium needs its server</h1><p>This page was opened as a file, so the game cannot load.</p><p>In Finder, double-click <b>start.command</b> in the Podium folder (or run <code>npm start</code> in Terminal), then open <a style="color:#4cc9f0" href="http://localhost:8080/">http://localhost:8080/</a>.</p></div>'
+  </script>
+  <script type="module" src="/js/drive.js"></script>
+</body>
+</html>

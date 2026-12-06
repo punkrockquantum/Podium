@@ -3,9 +3,10 @@
  * the host, the tables and the projector all derive the phase and its countdown from the shared
  * state the same way.
  *
- * open (no timer) → play (timer running) ⇄ paused → ended (time is up) → race → readout.
- * The host can start or reset the timer at any point before the race, and the race can run from
- * any of the first four.
+ * open (no timer) → play (timer running) ⇄ paused → ended (time is up) → race → finish → readout.
+ * The host can start or reset the timer at any point before the race, and the race can start from
+ * any of the first four. "race" is from the host's start (the lights, then the laps) until the
+ * race is classified; "finish" is the podium.
  */
 
 export const PHASES = [
@@ -13,15 +14,16 @@ export const PHASES = [
   { id: "play", name: "Play", idle: "--:--", line: "Read the mission card and make your three choices. Each one locks the moment you tap it." },
   { id: "paused", name: "Paused", idle: "--:--", line: "The timer is paused. Tables stay open." },
   { id: "ended", name: "Time is up", idle: "TIME", line: "Time is up: every table is locked. The race is next." },
-  { id: "race", name: "Race", idle: "RACE", line: "The Austin Grand Prix: 56 laps in 30 seconds." },
-  { id: "readout", name: "Readouts", idle: "RACE", line: "Each team's result, what went well and what to do differently." },
+  { id: "race", name: "Race", idle: "RACE", line: "The Austin Grand Prix: three laps, in the cars the teams built." },
+  { id: "finish", name: "Chequered flag", idle: "FLAG", line: "The race is over. Readouts are next." },
+  { id: "readout", name: "Readouts", idle: "FLAG", line: "Each team's result, what went well and what to do differently." },
 ]
 export const phaseInfo = (id) => PHASES.find((p) => p.id === id) || PHASES[0]
 
 /** The current phase id from the shared state. */
 export function phaseOf(state) {
   if (!state?.clock) return "open"
-  if (state.race) return state.readout ? "readout" : "race"
+  if (state.race) return !state.race.result ? "race" : state.readout ? "readout" : "finish"
   const c = state.clock.status
   if (c === "ended") return "ended"
   if (c === "running") return "play"

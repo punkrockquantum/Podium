@@ -21,10 +21,11 @@ import { join, normalize, extname, dirname, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Buffer } from "node:buffer"
 import { isIP } from "node:net"
-import { randomUUID, timingSafeEqual, createHash } from "node:crypto"
+import { randomUUID, randomBytes, timingSafeEqual, createHash } from "node:crypto"
 import { STATIONS, TEAM_COLORS, SESSION, BUDGET_LEVELS, DEFAULT_BUDGET, MAX_TEAMS, TEAM_NAME_MAX, RECENT_MAX, budgetFor, validChoice, decision, upgrade } from "./public/js/catalog.js"
-import { evaluate, effectiveTeam, boardFor, lockedDials, isFinished, standings } from "./public/js/model.js"
-import { runRace, systemScore } from "./public/js/race.js"
+import { boardFor, lockedDials, isFinished, finishedStations, standings } from "./public/js/model.js"
+import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS } from "./public/js/raceday.js"
+import { RACE_M as RACE_DISTANCE } from "./public/js/physics.js"
 import { phaseOf, playOpen } from "./public/js/session.js"
 
 /* On a cloud host that bundles this file (a Cloudflare Worker) there is no folder to stand in: nothing below is read from disk there. */
@@ -47,6 +48,13 @@ const PIN_FAILURE_WINDOW_MS = 5 * 60_000
 /** Teams join without a PIN, so one address may only add so many (the ten-team limit is the main guard). */
 const TEAM_CREATE_LIMIT = 30
 const TEAM_CREATE_WINDOW_MS = 10 * 60_000
+/** Entering the race and taking or leaving a driver's seat need no PIN either: one address gets this many a minute. */
+const GRID_ACTION_LIMIT = 60
+const GRID_ACTION_WINDOW_MS = 60_000
+/** A driver's browser reports a few times a second; anything closer together than this is not looked at. */
+const REPORT_MIN_GAP_MS = 60
+/** How many cars' autopilot runs may be worked out while answering one request (each takes about a millisecond). */
+const LINES_PER_REQUEST = 2
 
 /** The request header that carries the visitor's address behind each proxy TRUST_PROXY can name. */
 const PROXY_HEADERS = { cloudflare: "cf-connecting-ip", render: "cf-connecting-ip", fly: "fly-client-ip", xff: "x-forwarded-for" }
@@ -136,14 +144,17 @@ export function blankState() {
     race: null,
     /* The latest results, newest first, for the projector's ticker. */
     recent: [],
+    /* Who holds each car's driving seat: team id → { hash, at }. The seat's token itself is only ever in the driver's browser. */
+    seats: {},
   }
 }
 
 /** The shape of a saved race result. A save holding any other shape has its race cleared on load. */
-export const RACE_FORMAT = 2
+export const RACE_FORMAT = 3
 const TEAM_KEYS = ["choices", "touched", "finished", "upgrades"]
 
-const blankTeam = (id, name, color) => ({ id, name, color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, {}])) })
+/** `entered` is null until the team enters the race (or the host's start enters it): { at, by }. */
+const blankTeam = (id, name, color) => ({ id, name, color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, {}])), entered: null })
 /** The first of the ten colours no team is using (in order, so the first ten teams get them in order). */
 const freeColor = (teams) => TEAM_COLORS.find((c) => !teams.some((t) => t.color === c)) || TEAM_COLORS[teams.length % TEAM_COLORS.length]
 const plainObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {})
@@ -158,7 +169,8 @@ const finishRecord = (board, at) => ({ at, fit: board.fit, seconds: board.second
  * flags from older saves are dropped.
  */
 function migrateTeam(saved, budget) {
-  const team = { id: saved.id, name: saved.name, color: saved.color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, { ...plainObject(saved[key]) }])) }
+  const entered = plainObject(saved.entered)
+  const team = { id: saved.id, name: saved.name, color: saved.color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, { ...plainObject(saved[key]) }])), entered: Number.isFinite(entered.at) ? { at: entered.at, by: entered.by === "host" ? "host" : "team" } : null }
   /* An old lock-in filled unchosen dials with the standard setup: those count as locked too. */
   for (const plan of Object.values(plainObject(saved.plans))) for (const [key, value] of Object.entries(plainObject(plan?.choices))) if (team.choices[key] === undefined) team.choices[key] = value
   for (const [key, value] of Object.entries(team.choices)) if (!validChoice(key, value)) delete team.choices[key]
@@ -218,6 +230,19 @@ function migrateRecent(saved, teams) {
     .slice(0, RECENT_MAX)
 }
 
+/** A saved race in today's format: a grid of cars, a start time and, once it is over, a classification. Anything else is not kept. */
+function migrateRace(saved, teams) {
+  if (!saved || typeof saved !== "object" || saved.format !== RACE_FORMAT || !Number.isFinite(saved.startsAt) || !Array.isArray(saved.grid) || !saved.grid.length) return null
+  if (!saved.grid.every((g) => g && teams.some((t) => t.id === g.id) && Number.isInteger(g.slot) && plainObject(g.car) === g.car && Number.isFinite(g.hold))) return null
+  const result = saved.result && Array.isArray(saved.result.classification) && Number.isFinite(saved.result.finishedAt) ? saved.result : null
+  return { format: RACE_FORMAT, startedBy: oneLine(saved.startedBy, 24) || "host", startsAt: saved.startsAt, grid: saved.grid, result }
+}
+
+/** Saved seats: only for teams still in the game, and only the hash of the seat's token. */
+function migrateSeats(saved, teams) {
+  return Object.fromEntries(Object.entries(plainObject(saved)).filter(([id, seat]) => teams.some((t) => t.id === id) && /^[0-9a-f]{64}$/.test(String(seat?.hash)) && Number.isFinite(seat?.at)).map(([id, seat]) => [id, { hash: seat.hash, at: seat.at }]))
+}
+
 /**
  * A saved game brought up to today's shape. Only the game's own keys are kept: a stray key in the
  * save (say `pins`) never reaches the state or the clients. A race saved by an older version cannot
@@ -228,23 +253,25 @@ export function migrateState(saved) {
   if (!saved || typeof saved !== "object" || !Array.isArray(saved.teams)) throw new Error("not a Podium state file")
   const base = blankState()
   const stations = (Array.isArray(saved.settings?.stations) ? saved.settings.stations : []).filter((id) => STATION_IDS.includes(id))
-  const race = saved.race && typeof saved.race === "object" && saved.race.format === RACE_FORMAT ? saved.race : null
-  const staleRace = Boolean(saved.race) && !race
   const budget = budgetOf(saved.settings?.budget)
   const teams = saved.teams.filter((team) => team && typeof team === "object").map((team) => ({ ...team }))
   const teamSeq = migrateTeamIdentity(teams, saved.teamSeq)
+  const race = migrateRace(saved.race, teams)
+  const staleRace = Boolean(saved.race) && !race
   const loaded = {
     id: typeof saved.id === "string" && saved.id ? saved.id : base.id,
     version: Number.isInteger(saved.version) && saved.version > 0 ? saved.version : base.version,
     settings: { budget, stations: stations.length ? stations : [...STATION_IDS] },
     clock: staleRace ? openClock() : migrateClock(saved.clock, Boolean(race)),
-    readout: race && saved.readout ? { startedAt: Number(saved.readout.startedAt) || Date.now() } : null,
+    readout: race?.result && saved.readout ? { startedAt: Number(saved.readout.startedAt) || Date.now() } : null,
     teams: teams.map((team) => migrateTeam(team, budget)),
     teamSeq,
     race,
     recent: [],
+    seats: {},
   }
   loaded.recent = migrateRecent(saved.recent, loaded.teams)
+  loaded.seats = migrateSeats(saved.seats, loaded.teams)
   return loaded
 }
 
@@ -369,6 +396,20 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     else entry.count += 1
   }
 
+  /** Entering and seat changes per address, in memory: enough for any room, too few to keep the game busy saving. */
+  const gridActions = new Map()
+  const gridActionLimited = (req) => {
+    const now = Date.now()
+    const ip = clientIp(req)
+    const entry = gridActions.get(ip)
+    if (!entry || entry.resetAt <= now) {
+      gridActions.set(ip, { count: 1, resetAt: now + GRID_ACTION_WINDOW_MS })
+      return false
+    }
+    entry.count += 1
+    return entry.count > GRID_ACTION_LIMIT
+  }
+
   /** A usable team name from a request (`{ name }`), or why not (`{ status, error }`). `exceptId` is the team being renamed. */
   const checkTeamName = (value, exceptId) => {
     const name = cleanTeamName(value)
@@ -399,6 +440,46 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     if (scored.id !== state.id || scored.version !== state.version) scored = { id: state.id, version: state.version, rows: standings(state) }
     return scored.rows
   }
+
+  /**
+   * The race as it runs: each driver's last accepted report and each car's autopilot run. In memory
+   * only, never saved and never part of the polled state: it is rebuilt from the saved grid and the
+   * clock whenever it is missing, so a restart (or a cloud host putting the game to sleep)
+   * mid-race changes nothing about how the race is classified.
+   */
+  let live = { key: "", reports: new Map(), lines: new Map() }
+  const liveRace = () => {
+    const key = state.race ? `${state.id}:${state.race.startsAt}` : ""
+    if (live.key !== key) live = { key, reports: new Map(), lines: new Map() }
+    return live
+  }
+  /** Work out up to `budget` of the autopilot runs still missing; true once every car has one. */
+  const prepareLines = (budget = LINES_PER_REQUEST) => {
+    const { lines } = liveRace()
+    for (const g of state.race.grid) {
+      if (lines.size === state.race.grid.length || budget <= 0) break
+      if (lines.has(g.id)) continue
+      lines.set(g.id, timelineFor(g))
+      budget -= 1
+    }
+    return lines.size === state.race.grid.length
+  }
+  const raceSeconds = (now = Date.now()) => (now - state.race.startsAt) / 1000
+  /** Every car `t` seconds after lights out, as the officials see it. */
+  const carsAt = (t) => {
+    const { reports, lines } = liveRace()
+    return state.race.grid.map((g) => carAt(g, lines.get(g.id) || null, t > 0 ? reports.get(g.id) : undefined, Math.max(0, t)))
+  }
+  /** What the projector and the drivers read a few times a second: small, and never the saved state. */
+  const snapshot = () => {
+    const now = Date.now()
+    const race = state.race
+    if (!race) return { now, on: false }
+    if (race.result) return { now, on: true, done: true, startsAt: race.startsAt }
+    return { now, on: true, done: false, startsAt: race.startsAt, cars: carsAt(raceSeconds(now)).map((c) => ({ id: c.id, d: Math.round(c.d * 10) / 10, v: Math.round(c.v * 10) / 10, f: c.f, m: c.m, ...(c.at === undefined ? {} : { at: c.at }) })) }
+  }
+  const seatHash = (token) => createHash("sha256").update(String(token ?? "")).digest("hex")
+  const holdsSeat = (teamId, token) => Boolean(state.seats[teamId]) && typeof token === "string" && token.length <= 64 && sameSecret(seatHash(token), state.seats[teamId].hash)
 
   /** One line for the projector's ticker, newest first, capped. */
   const note = (t, station, kind, text) => {
@@ -465,6 +546,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       } else if (body?.action === "remove") {
         state.teams = state.teams.filter((x) => x.id !== t.id)
         state.recent = state.recent.filter((e) => e.team !== t.id)
+        delete state.seats[t.id]
       } else {
         return send(res, 400, { error: "Rename or remove a team" })
       }
@@ -531,10 +613,10 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       bump()
       return sendState(res)
     },
-    /** The host console runs the race on the host PIN alone; the projector asks for the race password. */
-    "POST /api/host/race": (req, res, { body }) => {
+    /** The host console starts the race on the host PIN alone; the projector asks for the race password. */
+    "POST /api/host/race": (req, res) => {
       if (requireHost(req, res)) return
-      return startRace(res, body, "host")
+      return startRace(res, "host")
     },
     "POST /api/race/run": (req, res, { body }) => {
       if (!racePasswordOk(body?.password)) {
@@ -542,22 +624,63 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
         return send(res, 403, { error: "Wrong race password" })
       }
       clearPinFailures(req)
-      return startRace(res, body, "race screen")
+      return startRace(res, "race screen")
+    },
+    /** The host frees a car's driving seat before the start (a phone that died, a driver who left). */
+    "POST /api/host/seat": (req, res, { body }) => {
+      if (requireHost(req, res)) return
+      const t = team(body?.team)
+      if (!t) return send(res, 404, { error: "No such team" })
+      if (state.race && Date.now() >= state.race.startsAt) return send(res, 409, { error: "The race has started: the seats are fixed" })
+      if (state.seats[t.id]) {
+        delete state.seats[t.id]
+        bump()
+      }
+      return sendState(res)
+    },
+    /** The live race, a few times a second: every car's distance and speed, never the saved state. */
+    "GET /api/race/live": (req, res) => send(res, 200, snapshot()),
+    /**
+     * A driver's browser reports where its car is: { team, token, d, v, ft? }. No PIN: the seat's
+     * token is the key. The report is checked against the official clock and what that car could
+     * possibly have done; the answer is the live race, so a driver needs no second request.
+     */
+    "POST /api/race/report": (req, res, { body }) => {
+      const race = state.race
+      if (!race || race.result) return send(res, 409, { error: "No race is running", ...snapshot() })
+      const g = race.grid.find((x) => x.id === body?.team)
+      if (!g) return send(res, 404, { error: "That team is not on the grid" })
+      if (!holdsSeat(g.id, body?.token)) return send(res, 403, { error: "Another device holds this car's seat" })
+      const { reports, lines } = liveRace()
+      const now = Date.now()
+      const last = reports.get(g.id)
+      if (last && (last.ft !== null || now - last.seen < REPORT_MIN_GAP_MS)) return send(res, 200, snapshot())
+      if (!lines.has(g.id)) lines.set(g.id, timelineFor(g))
+      const t = raceSeconds(now)
+      const report = { d: numberOf(body?.d), v: numberOf(body?.v), ft: body?.ft === undefined || body?.ft === null ? null : numberOf(body.ft) }
+      const problem = reportProblem(g, lines.get(g.id), last, report, t)
+      if (problem) return send(res, 422, { error: problem, ...snapshot() })
+      if (t >= 0) reports.set(g.id, { d: report.d, v: report.v, at: t, ft: report.d >= RACE_DISTANCE ? Math.min(report.ft, t) : null, seen: now })
+      raceTick()
+      return send(res, 200, snapshot())
     },
     "POST /api/host/readout": (req, res) => {
       if (requireHost(req, res)) return
       if (!state.race) return send(res, 409, { error: "Run the race before the readouts" })
+      if (!state.race.result) return send(res, 409, { error: "The race is still running" })
       if (!state.readout) {
         state.readout = { startedAt: Date.now() }
         bump()
       }
       return sendState(res)
     },
-    /** Clearing the race discards its result and reopens play, untimed. */
+    /** Clearing the race discards its result, releases the grid (entries and seats) and reopens play, untimed. */
     "POST /api/host/unrace": (req, res) => {
       if (requireHost(req, res)) return
       state.race = null
       state.readout = null
+      state.seats = {}
+      for (const t of state.teams) t.entered = null
       state.clock = openClock()
       bump()
       return sendState(res)
@@ -565,7 +688,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     /**
      * The Solutions Architect rewards a strong design: one upgrade per team per table, and only on
      * a finished table that is in the zone. It adds 1–2% to that table for good. The SA of the
-     * table (PIN plus x-station) or the host may add it, until the race has run.
+     * table (PIN plus x-station) or the host may add it, until the race starts: a team that has
+     * entered can still earn one while it waits on the grid.
      */
     "POST /api/architect/upgrade": (req, res, { body }) => {
       const station = body?.station
@@ -575,7 +699,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       if (!t) return send(res, 404, { error: "No such team" })
       const u = upgrade(station, body?.upgrade)
       if (!u) return send(res, 400, { error: "Pick one of this table's upgrades" })
-      if (state.race) return send(res, 409, { error: "The race has run: upgrades are closed" })
+      if (state.race) return send(res, 409, { error: "The race has started: upgrades are closed" })
       const result = ladder().find((row) => row.team.id === t.id).tables[station]
       if (!result?.finished) return send(res, 409, { error: "This team has not finished this table" })
       if (!result.inZone) return send(res, 409, { error: `This table is not in the zone (${result.board.allowed ? "off target" : breachWords(result.board)}), so it cannot be upgraded` })
@@ -589,6 +713,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       if (requireHost(req, res)) return
       state = blankState()
       teamCreates.clear()
+      gridActions.clear()
       bump()
       return sendState(res)
     },
@@ -598,24 +723,39 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     Object.assign(state.clock, { status: "ended", endsAt: null, remainingMs: 0, endedAt: Date.now(), endedBy: by })
   }
 
-  /** The race uses finished tables only: everything else races on the standard setup and finds 0.00 s. */
-  function startRace(res, body, by) {
-    if (state.race) return send(res, 409, { error: "The race has run. The host can clear it to run it again." })
+  /**
+   * Start the race. Any team that has not entered is entered now with the car it has, so nobody is
+   * left out; the grid is the ladder (most seconds found on pole); the lights go out START_LEAD_MS
+   * from now. Only this (the grid and the start) is saved until the race is classified.
+   */
+  function startRace(res, by) {
+    if (state.race) return send(res, 409, { error: state.race.result ? "The race has run. The host can clear it to run it again." : "The race has already started" })
     if (!state.teams.length) return send(res, 400, { error: "No teams yet: the race needs at least one team" })
-    /* The race can run at any time, with or without a timer: running it ends play for every table. */
+    /* The race can start at any time, with or without a timer: starting it ends play for every table. */
     if (playOpen(state)) endPlay(by)
-    const seed = oneLine(body?.seed, 64) || `${state.id}-${Date.now()}`
-    const stations = state.settings.stations
-    const entries = ladder().map(({ team: t, tables, seconds }) => {
-      const raced = effectiveTeam(t, stations)
-      const evaluation = evaluate(raced, state.settings.budget, stations)
-      const pitch = Object.fromEntries(raced.finished.map((id) => [id, tables[id].points]))
-      return { id: t.id, name: t.name, color: t.color, pitch, notPlayed: raced.notPlayed, system: systemScore(evaluation, stations), seconds, evaluation }
-    })
-    state.race = { format: RACE_FORMAT, seed, ranAt: Date.now(), ranBy: by, budget: state.settings.budget, result: runRace(entries, seed, stations) }
+    const now = Date.now()
+    for (const t of state.teams) if (!t.entered) t.entered = { at: now, by: "host" }
+    state.race = { format: RACE_FORMAT, startedBy: by, startsAt: now + START_LEAD_MS, grid: buildGrid(state), result: null }
     state.readout = null
     bump()
+    prepareLines()
     return sendState(res)
+  }
+
+  /**
+   * Move the race on from the clock: nothing runs between requests. Once every car has finished,
+   * or the first finisher's grace has passed, the race is classified and saved. A car with no
+   * driver, or whose driver has gone quiet, is where its autopilot run says it is.
+   */
+  function raceTick() {
+    if (!state.race || state.race.result) return
+    const ready = prepareLines()
+    const t = raceSeconds()
+    if (!ready || t <= 0) return
+    const over = raceOver(carsAt(t), t)
+    if (over === null) return
+    state.race.result = { finishedAt: Math.round(state.race.startsAt + over * 1000), classification: classify(state.race.grid, carsAt(over)) }
+    bump()
   }
 
   /** The table's third choice has just locked: it is finished, it scores, and the projector's ticker says so. */
@@ -637,11 +777,13 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       endPlay("time")
       bump()
     }
+    raceTick()
   }
 
-  /** Why a team cannot join or change this table right now, or null. Play is open unless time is up or the race has run. */
+  /** Why a team cannot join or change this table right now, or null. Play is open unless time is up or the race has started. */
   function lockReason(t, station) {
-    if (state.race) return "The race has run: decisions are locked"
+    if (state.race) return state.race.result ? "The race has run: decisions are locked" : "The race has started: decisions are locked"
+    if (t?.entered) return "Your car is on the grid: it is locked"
     if (phaseOf(state) === "ended") return "Time is up: this table is locked"
     if (station && !state.settings.stations.includes(station)) return "That table is not in play"
     return null
@@ -684,6 +826,47 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       if (rejected.length && !changed) return send(res, 409, { ...payload, error: reasons[rejected[0]] })
       return send(res, rejected.length ? 207 : 200, payload)
     },
+    /**
+     * Enter the race: the team decides it has done as many tables as it can. This locks its car:
+     * from now on the server refuses its choices, and tables it has not finished stay on the
+     * standard setup. It needs at least one finished table, and cannot be undone by the team.
+     */
+    enter: (req, res, t) => {
+      if (state.race) return send(res, 409, { error: lockReason() })
+      if (!t.entered) {
+        if (!finishedStations(t, state.settings.stations).length) return send(res, 409, { error: "Finish at least one table before entering the race" })
+        if (gridActionLimited(req)) return send(res, 429, { error: "Too many race entries from this device. Try again in a minute." })
+        t.entered = { at: Date.now(), by: "team" }
+        bump()
+      }
+      return send(res, 200, { ok: true, team: t, version: state.version })
+    },
+    /**
+     * The driving seat: one driver per car. The first device to claim it holds it, with a random
+     * token only that browser keeps; the game saves the token's hash. The holder can release it;
+     * others watch. Seats are fixed from lights out.
+     */
+    seat: (req, res, t, body) => {
+      if (state.race && (state.race.result || Date.now() >= state.race.startsAt)) return send(res, 409, { error: "The race has started: the seats are fixed" })
+      const seat = state.seats[t.id]
+      const mine = holdsSeat(t.id, body?.token)
+      if (body?.action === "release") {
+        if (seat && !mine) return send(res, 403, { error: "Another device holds this car's seat" })
+        if (seat) {
+          delete state.seats[t.id]
+          bump()
+        }
+        return send(res, 200, { ok: true, seat: false })
+      }
+      if (body?.action !== "claim") return send(res, 400, { error: "Claim or release the seat" })
+      if (mine) return send(res, 200, { ok: true, seat: true, token: body.token })
+      if (seat) return send(res, 409, { error: "Another device is already driving for this team. You can watch from here." })
+      if (gridActionLimited(req)) return send(res, 429, { error: "Too many seat changes from this device. Try again in a minute." })
+      const token = randomBytes(16).toString("hex")
+      state.seats[t.id] = { hash: seatHash(token), at: Date.now() }
+      bump()
+      return send(res, 200, { ok: true, seat: true, token })
+    },
   }
 
   async function handle(req, res) {
@@ -693,8 +876,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       if (url.pathname.startsWith("/api/")) {
         tick()
         const key = `${req.method} ${url.pathname}`
-        /* The poll every screen sends once a second: answered first, before anything is read or worked out. */
-        if (key === "GET /api/state") return routes[key](req, res, { query })
+        /* The polls every screen sends: answered first, before anything is read or worked out. */
+        if (key === "GET /api/state" || key === "GET /api/race/live") return routes[key](req, res, { query })
         let body = null
         if (req.method === "POST") body = await readJson(req)
         if (protectedRoute(key) && pinRateLimited(req)) {
@@ -702,7 +885,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
           return send(res, 429, { error: "Too many failed PIN attempts. Try again in five minutes." })
         }
         if (routes[key]) return routes[key](req, res, { body, query })
-        const match = url.pathname.match(/^\/api\/teams\/([a-z0-9]{1,8})\/(choices)$/)
+        const match = url.pathname.match(/^\/api\/teams\/([a-z0-9]{1,8})\/(choices|enter|seat)$/)
         if (match && req.method === "POST") {
           const t = team(match[1])
           if (!t) return send(res, 404, { error: "No such team" })
