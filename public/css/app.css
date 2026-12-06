@@ -793,3 +793,14 @@ dl.brief-words { font-size: 15px; }
   .gauge-name { font-size: 12px; }
   .host-grid { grid-template-columns: 1fr; padding: 10px 10px 80px; }
 }
+
+a.brand { text-decoration: none; color: inherit; }
+.scene-problem { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.scene-outcome { flex: none; }
+.sec-cap { white-space: nowrap; }
+@media (max-width: 640px) {
+  .station-head .brand { display: block; }
+  .station-head #tools .btn:nth-child(2), .station-head .round-tag { display: none; }
+  .sec-cap { font-size: 10px; }
+}
+.fit-cell.blocked .cell-status { color: #fca5a5; }
