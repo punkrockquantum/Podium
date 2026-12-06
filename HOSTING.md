@@ -152,7 +152,7 @@ before the doors open and after testing.
 | --- | --- | --- |
 | The address | Kept | Kept |
 | The three PINs | Kept | Kept |
-| Teams, choices, approvals, the race | **Lost: a fresh game** | Kept (saved after every change) |
+| Teams, choices, upgrades, the race | **Lost: a fresh game** | Kept (saved after every change) |
 
 On the free plan a restart happens on every update, whenever you change a PIN, when Render restarts
 the service, and after the service has slept. So: do not update during a session, and keep one
