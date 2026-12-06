@@ -234,11 +234,11 @@ const cellKey = (t) => [t.locked, t.finished, t.state, t.fit, t.seconds, t.upgra
 
 function progressCell(row, t, raced) {
   const title = !t.finished ? (t.locked ? `${t.locked} of ${t.of} locked` : WORDS.notStarted) : `FIT ${t.fit}`
-  return el("div", { class: `fit-cell${t.finished ? " done" : ""}`, "data-cell": `${row.team.id}-${t.station}` },
+  return el("div", { class: `fit-cell${t.finished ? " done" : ""}${t.finished && !t.board.allowed ? " blocked" : ""}`, "data-cell": `${row.team.id}-${t.station}` },
     miniFit(t.finished ? t.fit : NaN, { status: t.state, grey: !t.finished, title }),
     el("div", { class: "cell-words" },
       el("b", { class: "cell-status" }, !t.finished ? (t.locked ? `${t.locked} of ${t.of}` : WORDS.notStarted) : t.board.allowed ? `${t.seconds.toFixed(2)} s` : WORDS.notAllowed),
-      t.finished ? el("span", { class: "small muted" }, `${WORDS.done} · ${verdictWord(t.board)}`) : null,
+      t.finished ? el("span", { class: "small muted" }, t.board.allowed ? `${WORDS.done} · ${verdictWord(t.board)}` : whyNot(t)) : null,
       t.upgrade ? el("span", { class: "upgrade-tag" }, C.upgradeLabel(t.upgrade)) : null,
       t.inZone && !t.upgrade && !raced ? el("button", { class: "btn small-btn upgrade-btn", "data-upgrade-for": `${row.team.id}-${t.station}`, onclick: () => upgradeDialog(row.team, t.station, "Host") }, WORDS.addUpgrade) : null))
 }
