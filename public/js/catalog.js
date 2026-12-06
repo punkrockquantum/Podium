@@ -164,9 +164,9 @@ export const DECISIONS = [
     why: "If the only link drops, the pit wall loses its strategy calls mid-race.",
     how: "Carriers provide two diverse fibre routes plus satellite backup, monitored around the clock.",
     options: [
-      opt("single", "Single tunnel", "One encrypted tunnel over one fibre path.", "Up 99.0% · $50k + $100k a year", "a single tunnel", { capex: 50_000, opex: 100_000, avail: 99.0, fia: "5.3", fiaText: "FIA 5.3 asks for two encrypted tunnels on separate paths." }),
-      opt("redundant", "Two diverse paths", "Two encrypted tunnels on two separate fibre routes.", "Up 99.9% · $150k + $220k a year", "two tunnels on diverse paths", { capex: 150_000, opex: 220_000, avail: 99.9 }),
       opt("satellite", "Two paths + satellite", "Two diverse tunnels plus a satellite link.", "Up 99.99% · $300k + $380k a year", "a satellite backup", { capex: 300_000, opex: 380_000, avail: 99.99 }),
+      opt("redundant", "Two diverse paths", "Two encrypted tunnels on two separate fibre routes.", "Up 99.9% · $150k + $220k a year", "two tunnels on diverse paths", { capex: 150_000, opex: 220_000, avail: 99.9 }),
+      opt("single", "Single tunnel", "One encrypted tunnel over one fibre path.", "Up 99.0% · $50k + $100k a year", "a single tunnel", { capex: 50_000, opex: 100_000, avail: 99.0, fia: "5.3", fiaText: "FIA 5.3 asks for two encrypted tunnels on separate paths." }),
     ],
   },
   {
@@ -200,7 +200,7 @@ export const DECISIONS = [
     how: "OEMs offer current-generation systems with delivery slots booked ahead of the season.",
     options: [
       opt("incumbent", "Last-generation servers", "The previous server generation, in stock at the supplier.", "$2.4M · 1.4× · 4 weeks", "last-generation servers", { price: 2_400_000, perf: 1.4, lead: 4, aas: false }),
-      opt("tier1", "Dell, HPE or Lenovo", "Current-generation servers from a tier-one OEM.", "$4.0M · 2.2× · 10 weeks (4 as-a-service)", "current-generation Dell, HPE or Lenovo servers", { price: 4_000_000, perf: 2.2, lead: 10, aasLead: 4, aas: true }),
+      opt("tier1", "Dell, HPE or Lenovo", "The latest server generation from a tier-one OEM.", "$4.0M · 2.2× · 10 weeks (4 as-a-service)", "current-generation Dell, HPE or Lenovo servers", { price: 4_000_000, perf: 2.2, lead: 10, aasLead: 4, aas: true }),
       opt("dgx", "NVIDIA DGX, newest", "The newest GPU systems.", "$6.5M · 3.2× · 18 weeks", "NVIDIA DGX", { price: 6_500_000, perf: 3.2, lead: 18, aas: false }),
     ],
   },
@@ -291,9 +291,9 @@ export const DECISIONS = [
     why: "Slow storage leaves expensive nodes waiting for data instead of simulating.",
     how: "A parallel file system from a storage partner keeps every node fed at full speed.",
     options: [
-      opt("basic", "Office NAS", "Shared office storage on the corporate network.", "Feeds 10 CPU or 4 GPU nodes · $150k", "the office NAS", { price: 150_000, opex: 20_000, kw: 5, bandwidth: 40 }),
-      opt("parallel", "Parallel file system", "A parallel file system built for CFD.", "Feeds 30 CPU or 13 GPU nodes · $600k", "a parallel file system", { price: 600_000, opex: 60_000, kw: 10, bandwidth: 120 }),
       opt("cache", "Parallel + flash cache", "A parallel file system plus a flash cache.", "Feeds 40 CPU or 17 GPU nodes · $900k", "a flash cache", { price: 900_000, opex: 90_000, kw: 12, bandwidth: 160 }),
+      opt("parallel", "Parallel file system", "A parallel file system built for CFD.", "Feeds 30 CPU or 13 GPU nodes · $600k", "a parallel file system", { price: 600_000, opex: 60_000, kw: 10, bandwidth: 120 }),
+      opt("basic", "Office NAS", "Shared office storage on the corporate network.", "Feeds 10 CPU or 4 GPU nodes · $150k", "the office NAS", { price: 150_000, opex: 20_000, kw: 5, bandwidth: 40 }),
     ],
   },
 ]

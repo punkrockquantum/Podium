@@ -2,7 +2,6 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync, readdirSync } from "node:fs"
 import { PHASES, phaseInfo, phaseOf, phaseRemainingMs, playOpen } from "../public/js/session.js"
-import { DEMO_STEPS, buildDemo } from "../public/js/demo.js"
 import { boardFor, allBoards } from "../public/js/model.js"
 import { sceneLabels } from "../public/js/scene.js"
 import * as C from "../public/js/catalog.js"
@@ -34,15 +33,21 @@ test("one vocabulary: Solutions Architect (SA) everywhere, no bare Architect, no
     assert.ok(!/Send back|sent back|sendBack|Lock in\b|lockIn|\/submit/.test(text) || file === "README.md", `${file} still has the old lock-in or send-back flow`)
   }
   const ui = read("public/js/ui.js")
-  for (const w of ["Choose your team", "Switch team", "Problem", "Scenario", "Tune", "Seconds found per lap", "FIT", "In the zone", "Over the cap", "Today's setup", "How a provider helps", "What you just learned",
-    "Brief", "I've read the brief. Take me to the decisions.", "Each choice locks the moment you tap it. Decide as a team first.", "Tap once to lock", "All three locked", "last time",
-    "Solutions Architect", "SA", "Call the Solutions Architect", "Approve", "Reject", "Waiting for the SA", "Read the brief", "Return to home"]) assert.ok(ui.includes(`"${w}"`), `ui.js lacks "${w}"`)
+  for (const w of ["Choose your team", "Add your team", "Switch team", "Team hub", "Mission", "Scenario", "Seconds found per lap", "FIT", "In the zone", "Close", "Off target", "Not allowed", "Over the cap",
+    "The standard setup", "How a provider helps", "The principle", "Each choice locks the moment you tap it. You get one go.", "Tap once to lock", "All three locked", "Need a hint?", "Next table",
+    "What would have found more time", "Nothing: that is a winning setup.", "Talk it through with your Solutions Architect", "In the zone: make your case to your Solutions Architect for an upgrade", "Add upgrade",
+    "Solutions Architect", "SA", "Not started", "Done", "Finished", "Not played", "Return to home"]) assert.ok(ui.includes(`"${w}"`), `ui.js lacks "${w}"`)
   assert.match(ui, /lockedCount: \(n, of = 3\) => `Locked \${n} of \${of}`/, "the Locked 1 of 3 counter")
-  assert.match(ui, /rejected: \(reason\) => `Rejected: \${reason \|\| "no reason given"}\. Adjust your choices and call the SA again\. This takes time and the SA may be busy\.`/, "the rejection text")
-  assert.match(ui, /STATION_TABS = \[\["brief", "1 · Brief"\], \["tune", "2 · Tune"\], \["pitch", "3 · Pitch"\]\]/, "three steps: Brief, Tune, Pitch")
   for (const file of publicFiles()) {
     const text = read(file)
     assert.ok(!/Optimised|Run simulation|Simulate\b|tierFor|Front-runner|Midfield|Challenger/.test(text), `${file} still has the old score, Simulate step or tiers`)
+  }
+  /* The pitch-and-approve flow is gone from every screen: no brief gate, no call, queue, pitch, approval, rejection or attempts. */
+  for (const file of filesUnder("public/")) {
+    const text = read(file)
+    const old = text.match(/Call the Solutions Architect|I've read the brief|briefRead|Read the brief|Waiting for the SA|\bApproved?\b|\bapproved?\b|approval|\bReject(ed)?\b|\brejected\b|\bAttempt \d|attempts|last time|\bqueue\b|\bPitch\b|pitching|Act as|Today's setup|\/api\/(architect\/(pitch|decide|availability)|host\/queue|presence)|\/(call|brief|checkin|checkout|presence|sim)`/g)
+    assert.ok(!old, `${file} still has the pitch-and-approve flow: ${old ? [...new Set(old)].join(", ") : ""}`)
+    assert.ok(!/Demo mode|demoIndex|buildDemo/.test(text), `${file} still has demo mode`)
   }
   const readme = read("README.md")
   assert.ok(!/1950|`2027`|default-PIN warning|rotate the PINs|rotation/.test(readme), "the README no longer rotates PINs")
@@ -76,7 +81,8 @@ test("the host PIN is hidden from every view: in no file under public/, once in 
 
 test("dead modules are gone", () => {
   const js = readdirSync(new URL("public/js/", root))
-  for (const gone of ["architect.js", "tokenomics.js", "decisioncopy.js", "sim.js"]) assert.ok(!js.includes(gone), `${gone} should be removed`)
+  for (const gone of ["architect.js", "tokenomics.js", "decisioncopy.js", "sim.js", "approval.js", "plan.js", "plandata.js", "summary.js", "demo.js"]) assert.ok(!js.includes(gone), `${gone} should be removed`)
+  for (const file of js) for (const [, path] of read(`public/js/${file}`).matchAll(/from "(?:\/js|\.)\/([\w.]+)"/g)) assert.ok(js.includes(path), `${file} imports ${path}, which does not exist`)
 })
 
 test("phases come from the shared state", () => {
@@ -98,46 +104,34 @@ test("phases come from the shared state", () => {
   assert.equal(playOpen({ ...s, race: {} }), false, "the race locks every table")
 })
 
-test("demo steps: brief → tune (one tap locks; out of the zone, then in it) → call the SA → rejected → approved → race → readout", () => {
-  assert.deepEqual(DEMO_STEPS.map((s) => s.id), ["brief", "tune", "zone", "pitch", "reject", "approve", "race", "readout"])
-  const raceAt = DEMO_STEPS.findIndex((s) => s.id === "race")
-  for (let i = 0; i < DEMO_STEPS.length; i++) {
-    const d = buildDemo(i)
-    assert.equal(d.step.id, DEMO_STEPS[i].id)
-    const team = d.state.teams.find((t) => t.id === d.focus.team)
-    const board = boardFor(d.focus.station, team.choices)
-    for (const key of ["briefRead", "attempts", "previous"]) assert.equal(typeof team[key], "object", `pretend teams carry ${key}`)
-    if (d.step.id === "tune") assert.equal(board.inZone, false, "the tune step starts out of the zone")
-    if (d.step.id === "zone") assert.equal(board.inZone, true, "and the next step is in it")
-    if (d.step.id === "pitch") assert.ok(team.plans[d.focus.station] && team.attempts[d.focus.station] === 1, "all three locked: attempt 1")
-    if (d.step.id === "reject") {
-      assert.equal(team.reviews[d.focus.station].status, "rejected")
-      assert.ok(team.reviews[d.focus.station].reason.length > 0, "a reason the team sees")
-      assert.ok(Object.keys(team.previous[d.focus.station]).length === 3, "last time's picks are ghosts")
-      assert.equal(team.plans[d.focus.station], undefined, "the dials are open again")
-    }
-    if (d.step.id === "approve") assert.equal(d.state.pitches[d.focus.station].attempt, 2, "the second attempt is being pitched")
-    if (i >= raceAt) {
-      assert.equal(d.state.race.result.results.length, 3)
-      assert.equal(team.attempts[d.focus.station], 2)
-    }
-  }
-  for (const step of DEMO_STEPS) assert.ok(!/\bArchitect\b(?<!Solutions Architect)/.test(step.narration.replace(/Solutions Architect/g, "SA")), `${step.id}: narration says Architect without Solutions`)
-  assert.ok(DEMO_STEPS.some((s) => /Rejected|rejected/.test(s.narration)) && DEMO_STEPS.some((s) => /locks the moment|one tap|Locked 1 of 3/i.test(s.narration)), "the demo shows one-shot locking and a rejection")
+test("no screen marks a setting as right, wrong or in use today, and nothing names the setting of an open dial", () => {
+  const board = read("public/js/board.js")
+  assert.ok(!/seg-today|seg-fia|seg-ghost|[od]\.today\b|todayDisplay|illegal|Breaks FIA|d\.why|d\.how/.test(board), "the dial shows a setting's name, sentence and figures and nothing else")
+  assert.match(board, /el\("b", \{ class: "opt-name" \}, o\.name\), el\("span", \{ class: "opt-text" \}, o\.text\), el\("small", \{ class: "opt-fact" \}, o\.fact\)/)
+  assert.ok(!/\.today\b|d\.why|d\.how|\.fiaText|\.illegal/.test(read("public/js/station.js").replace(/first\.(why|how)/g, "")), "the table screen reads no standard-setup marker")
+  assert.ok(!/seg-today|seg-fia|seg-ghost|\.dial-why|\.dial-how/.test(read("public/css/app.css")), "and the stylesheet has no style for one")
+  /* A board with nothing locked: every scene label is hidden, so the labels below belong to locked dials only. */
+  const scene = read("public/js/scene.js")
+  assert.match(scene, /sceneLabels\(board\)\.filter\(\(l\) => has\(l\.dial\)\)/, "a scene label shows only once its dial is locked")
+  for (const name of ['has("location")', 'has("vendor")', 'has("payment")', 'has("support")', 'has("path")']) assert.ok(scene.includes(name), `the scene names a setting only when ${name}`)
 })
 
-test("the landing page puts the four tables first with a short how-to; it and the README describe the zero-setup flow", () => {
+test("the landing page puts the four tables first with four short how-to lines; it and the README describe the simplified game", () => {
   const home = read("public/index.html")
-  for (const w of ["Pick your table", "Nothing to set up", "Add your team", "Brief", "Tune", "locks the moment you tap it", "Call the Solutions Architect", "seconds per lap", "Projector", "Host controls"]) assert.ok(home.includes(w), `index.html lacks "${w}"`)
+  for (const w of ["Pick your table", "Nothing to set up", "Add your team", "mission card", "locks the moment you tap it", "principle", "seconds found per lap", "race", "Team hub", "Projector", "Host controls"]) assert.ok(home.includes(w), `index.html lacks "${w}"`)
   assert.ok(home.indexOf('id="stations"') < home.indexOf('id="howToPlay"') && home.indexOf('id="howToPlay"') < home.indexOf('id="hostLink"'), "tables first, then how to play, then the small links")
   const steps = home.slice(home.indexOf('id="howToPlay"'), home.indexOf("</ol>")).match(/<li>/g) || []
-  assert.ok(steps.length >= 3 && steps.length <= 4, `three or four how-to lines (${steps.length})`)
+  assert.equal(steps.length, 4, "four how-to lines")
   assert.ok(!/setup wizard|lobby|Start the brief|session plan/i.test(home), "the landing page has no host-run steps")
   const readme = read("README.md")
-  for (const w of ["FIT", "Tight", "Generous", "Today's setup", "How a provider helps", "Seconds found per lap", "wind tunnel", "lap-time ladder", "Solutions Architect", "I've read the brief", "Attempt", "Reject", "Words to know",
-    "Add your team", "No timer", "Start timer", "Reset timer", "the host PIN", "Restart the experience", "/api/teams", "/api/host/timer", "/api/host/team", "/api/host/budget"]) assert.ok(readme.includes(w), `README lacks "${w}"`)
-  assert.ok(!/\/api\/host\/setup|\/api\/host\/phase|setup wizard|Start the brief|briefDone/i.test(readme), "the README no longer describes host setup or host-run phases")
+  for (const w of ["FIT", "Tight", "Generous", "the standard setup", "how a provider helps", "Seconds found per lap", "wind tunnel", "lap-time ladder", "Solutions Architect", "mission card", "Need a hint?", "Next table", "Add upgrade", "What we learned",
+    "Add your team", "No timer", "Start timer", "Reset timer", "the host PIN", "Restart the experience", "/api/teams", "/api/architect/upgrade", "/api/host/timer", "/api/host/team", "/api/host/budget", "PORT=8181"]) assert.ok(readme.includes(w), `README lacks "${w}"`)
+  assert.ok(!/\/api\/host\/setup|\/api\/host\/phase|setup wizard|Start the brief|briefDone|Demo mode|8090/i.test(readme), "the README no longer describes host setup, host-run phases, demo mode or the old spare port")
   for (const file of filesUnder("public/")) assert.ok(!/\/api\/host\/(setup|phase)\b/.test(read(file)), `${file} still calls a removed host route`)
+  for (const file of ["server.mjs", "start.command", "README.md", "HOSTING.md"]) assert.ok(!/\b8090\b/.test(read(file)), `${file} still suggests port 8090`)
+  /* The instructions describe the new flow for every role. */
+  const ui = read("public/js/ui.js")
+  for (const w of ["mission card", "Each choice locks the moment you tap it", "Next table", "upgrade worth 1–2%", "Add upgrade", "progress grid", "ticker", "What we learned"]) assert.ok(ui.includes(w), `the instructions lack "${w}"`)
 })
 
 test("every scene label is 8 words or fewer, names its dial and quotes the seconds that dial found", () => {
@@ -153,12 +147,4 @@ test("every scene label is 8 words or fewer, names its dial and quotes the secon
   }
   const ref = boardFor("dc", C.REFERENCE_BUILD)
   assert.match(sceneLabels(ref).find((l) => l.dial === "cooling").text, /^Liquid cooling: GPUs at 100% \(\+0\.\d\d s\)$/)
-})
-
-test("the demo tune step lets a dial change the wind-tunnel scene", () => {
-  const d = buildDemo(DEMO_STEPS.findIndex((s) => s.id === "tune"))
-  assert.equal(d.focus.station, "compute")
-  const before = boardFor("compute", d.state.teams[0].choices)
-  const after = boardFor("compute", { ...d.state.teams[0].choices, storage: C.REFERENCE_BUILD.storage })
-  assert.ok(!before.inZone && after.inZone && after.seconds > before.seconds, "one dial takes the demo board into the zone")
 })

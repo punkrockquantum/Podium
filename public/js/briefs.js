@@ -33,9 +33,9 @@ export const BRIEFS = {
     ],
     decisions: [
       d("link", [
-        "Single tunnel: $50k CapEx, $100k a year, up 99.0% of the time.",
-        "Two diverse paths: $150k CapEx, $220k a year, up 99.9% of the time.",
         "Two paths + satellite: $300k CapEx, $380k a year, up 99.99% of the time.",
+        "Two diverse paths: $150k CapEx, $220k a year, up 99.9% of the time.",
+        "Single tunnel: $50k CapEx, $100k a year, up 99.0% of the time.",
       ], "More paths mean fewer dropped calls, but each path costs money every year."),
       d("path", [
         "Public internet: free to build, $30k a year, about 180 ms.",
@@ -182,9 +182,9 @@ export const BRIEFS = {
         "GPU heavy: $300k, $35k a year, 18 kW, 1 cycle a week, 6.5% of the cap.",
       ], "Multiply each figure by the node count to get the cluster's cycles, cost, power and share of the cap."),
       d("storage", [
-        "Office NAS: $150k, $20k a year; feeds about 10 CPU nodes or 4 GPU nodes.",
-        "Parallel file system: $600k, $60k a year; feeds 30 CPU nodes, 20 mixed or 13 GPU nodes.",
         "Parallel + flash cache: $900k, $90k a year; feeds 40 CPU nodes or 17 GPU nodes.",
+        "Parallel file system: $600k, $60k a year; feeds 30 CPU nodes, 20 mixed or 13 GPU nodes.",
+        "Office NAS: $150k, $20k a year; feeds about 10 CPU nodes or 4 GPU nodes.",
       ], "Storage must keep up with the nodes you buy, or expensive nodes sit idle."),
     ],
     provider: [
