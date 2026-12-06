@@ -268,7 +268,7 @@ function buildBoard(stationId, full, budgetId) {
 /** The most one table can find: 4 tables × 0.35 s ≈ 1.4 s a lap for a perfect team. */
 export const SECONDS_MAX = 0.35
 const SECONDS_ZONE = 0.25
-const SECONDS_OFF_MAX = 0.2
+export const SECONDS_OFF_MAX = 0.2
 
 /** What a missed target costs the F1 team, in plain English. */
 const IMPACT = {

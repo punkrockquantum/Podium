@@ -181,8 +181,18 @@ export const INSTRUCTIONS = {
       "Three choices, one tap each. Each choice locks the moment you tap it and you get one go, so decide as a team first. The scene, the gauges and the cap bars move with every lock.",
       "The third tap gives your result at once: seconds found per lap, each target hit or missed, what would have found more time, and the principle behind the table.",
       "In the zone? Make your case to your Solutions Architect in person: a strong argument can earn one upgrade worth 1–2%.",
-      "Tap Next table and finish as many tables as you can. A table you do not finish stays on the standard setup and finds 0.00 s. Over a cap or breaking an FIA rule is not allowed and finds nothing either.",
-      "At the end the host runs the race on the seconds every team found, then every team gets a readout.",
+      "Each table builds one part of your car: CFD is aero grip, Datacenter & Power is power, OEMs is consistency, Connectivity is the pit wall. A table you do not finish stays on the standard setup; over a cap or breaking an FIA rule costs you that attribute and a start penalty.",
+      "When you have done as many tables as you can, tap Enter the race on your hub. That locks your car. One of you then taps Drive to take the wheel, on the iPad or on a phone.",
+    ],
+  },
+  driver: {
+    title: "Drivers",
+    steps: [
+      "One driver per team. Open Drive from your team hub, or type the address shown on the projector on your phone and tap your team, then Take the wheel. The first device to take the seat holds it.",
+      "One control: hold anywhere on the screen (or hold Space) to accelerate, release to brake. The car steers itself.",
+      "Every corner has a speed, set by your car's aero grip. Arrive too fast and the car runs wide and loses time. When the pit wall says LIFT, let go: the red band on the road is where to brake.",
+      "Practise while you wait. The race is three laps from five red lights: the grid is the ladder, so most seconds found starts on pole.",
+      "If nobody drives a car, or a driver's connection drops, the autopilot drives it at the pace the car deserves.",
     ],
   },
   architect: {
@@ -191,7 +201,7 @@ export const INSTRUCTIONS = {
       "On your own phone or laptop (never a team iPad) open the host page, enter the host PIN, pick your table and tap Open my table.",
       "You see every team that has finished your table: its three choices, FIT, seconds found and whether it is in the zone. Nothing waits for you: a table counts the moment its third choice locks.",
       "Talk the result through with the team. The question on their screen is a good start.",
-      "In the zone and well argued? Tap Add upgrade and pick one feature. One upgrade per team per table: it adds 1–2% and cannot be removed.",
+      "In the zone and well argued? Tap Add upgrade and pick one feature. One upgrade per team per table: it adds 1–2% to that part of their car and cannot be removed. Upgrades close when the race starts.",
       "A table that is not in the zone shows why (the missed target or the breach) and cannot be upgraded.",
     ],
   },
@@ -200,16 +210,17 @@ export const INSTRUCTIONS = {
     steps: [
       "Nothing to set up: the game is open the moment a page is open. Teams add themselves on the table iPads, and the budget level is Standard unless you change it before the first lock.",
       "The timer is optional. Start timer (40 minutes unless you change it), Pause, add or remove minutes, or Reset timer to go back to no timer. When a timer reaches zero every table locks; Start timer or Reset timer reopens play.",
-      "Watch the progress grid: each team against each table is not started, 1 of 3, 2 of 3 or done with its seconds, FIT and any upgrade. Rename or remove a team to fix a typo. Upgrades lets you add a Solutions Architect's upgrade at any table.",
-      "Run race at any time, then Show readouts. Clear the race reopens play. Restart the experience empties the game for the next group.",
+      "Watch the progress grid: each team against each table is not started, 1 of 3, 2 of 3 or done with its seconds, FIT and any upgrade. Rename or remove a team to fix a typo. Add upgrade lets you add a Solutions Architect's upgrade at any table.",
+      "The grid panel shows who has entered the race and which cars have a driver. Start race whenever the room is ready: any team that has not entered is entered with the car it has, and a car with no driver races on autopilot. Free seat releases a driver's seat before the start.",
+      "The race is three laps, about two minutes. Then Show readouts. Clear the race reopens play and releases the grid. Restart the experience empties the game for the next group.",
     ],
   },
   projector: {
     title: "Projector",
     steps: [
-      "Shows the lap-time ladder as teams add themselves: a car moves right the moment its team finishes a table, and the ticker shows the latest results. A countdown shows only while a timer is running.",
-      "Run race needs the race password, which is the host PIN. The race plays in 30 seconds, then the podium.",
-      "Readouts cycle through every team and What we learned; tap one to hold it on screen.",
+      "Shows the lap-time ladder as teams add themselves: a car moves right the moment its team finishes a table, and the ticker shows the latest results. The grid panel shows who has entered and the address drivers type on a phone.",
+      "Start race needs the race password, which is the host PIN. Five red lights, then every car moves live on the circuit with the timing tower beside it.",
+      "After the flag: the podium, then readouts cycle through every team and What we learned; tap one to hold it on screen.",
     ],
   },
 }
@@ -221,7 +232,7 @@ export function instructionsButton(role) {
 
 export function openInstructions(role) {
   document.getElementById("drawer")?.remove()
-  const roles = role === "team" ? ["team", "architect"] : [role]
+  const roles = role === "team" ? ["team", "driver", "architect"] : [role]
   const close = () => document.getElementById("drawer")?.remove()
   const drawer = el("div", { id: "drawer", class: "drawer-back", onclick: (e) => e.target.id === "drawer" && close() },
     el("div", { class: "drawer", role: "dialog", "aria-modal": "true" },
@@ -287,7 +298,10 @@ export const WORDS = {
   notPlayed: "Not played",
   returnHome: "Return to home",
   instructions: "Instructions",
-  runRace: "Run race",
+  runRace: "Start race",
+  enterRace: "Enter the race",
+  onGrid: "On the grid",
+  drive: "Drive",
   racePassword: "Race password",
 }
 
