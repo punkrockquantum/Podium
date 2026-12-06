@@ -1,15 +1,14 @@
 import * as C from "/js/catalog.js"
 import { LAPS, RACE_POINT_MULT, RACE_SECONDS } from "/js/race.js"
-import { readoutFor } from "/js/report.js"
+import { readoutFor, learnedFor } from "/js/report.js"
 import { readoutCard } from "/js/readoutview.js"
 import { miniFit } from "/js/board.js"
 import { podiumGraphic } from "/js/podium.js"
-import { approvedStations } from "/js/approval.js"
-import { raceSeconds } from "/js/model.js"
+import { standings } from "/js/model.js"
 import { CAR_PATH, CAR_VIEWBOX } from "/js/scene.js"
 import { phaseOf, phaseInfo, phaseRemainingMs, playOpen } from "/js/session.js"
 import { COTA_PATH_D, COTA_VIEWBOX, COTA_TURNS, COTA_FACTS } from "/js/cota.js"
-import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, button, confirmDialog, WORDS } from "/js/ui.js"
+import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, button, confirmDialog, patchSlot, WORDS } from "/js/ui.js"
 
 installErrorLogging("race")
 
@@ -19,6 +18,10 @@ const sub = document.getElementById("sub")
 const params = new URLSearchParams(location.search)
 const FACT_EVERY_S = 6
 const CYCLE_MS = 20_000
+/** The readout cycle ends on this view: the four principles and how the room did. */
+const LEARNED = "learned"
+/** How many latest results the ticker shows. */
+const TICKER_LINES = 6
 /** Where the pit lane leaves the track (fraction of the lap); it rejoins at the start/finish line. */
 const PIT_IN = 0.955
 const teamParam = params.get("team")
@@ -108,22 +111,10 @@ setInterval(() => {
   }
 }, 250)
 
-/* ------------------------------------------------------------ before the race: phase, countdown, standings */
+/* ------------------------------------------------------------ before the race: phase, countdown, the ladder and the ticker */
 
-function liveRows() {
-  const ids = state.settings.stations
-  return state.teams.map((t) => {
-    const approved = approvedStations(t, ids)
-    const points = approved.reduce((sum, id) => sum + (t.pitch?.[id] || 0), 0)
-    const waiting = ids.filter((id) => t.plans?.[id] && !approved.includes(id)).length
-    const fits = ids.map((id) => ({ id, approved: approved.includes(id), fit: t.plans?.[id]?.fit, status: t.plans?.[id]?.status }))
-    const seconds = raceSeconds(t, state.settings.budget, ids)
-    return { t, approved: approved.length, waiting, points, fits, seconds }
-  }).sort((a, b) => b.seconds - a.seconds || b.points - a.points || a.t.name.localeCompare(b.t.name))
-}
-
-/* The lap-time ladder: one car per team, as far right as the seconds its approved tables found. */
-const LADDER_MAX = 1.4
+/* The lap-time ladder: one car per team, as far right as the seconds its finished tables found. */
+const LADDER_MAX = 1.5
 const LANE_PX = 46
 let ladder = null
 
@@ -139,47 +130,57 @@ function buildLadder(rows) {
   const body = el("div", { class: "ladder-body", style: `height:${rows.length * LANE_PX}px` })
   for (const r of rows) {
     const sec = el("b", { class: "lane-sec" })
-    const car = el("div", { class: "lane-car" }, carIcon(r.t.color))
+    const car = el("div", { class: "lane-car" }, carIcon(r.team.color))
     const pos = el("span", { class: "lane-pos" })
-    const name = el("span", { class: "lane-name" })
-    const gauges = el("span", { class: "fits lane-gauges", "data-team": r.t.id })
-    const points = el("b", { class: "lane-pts" })
-    const lane = el("div", { class: "lane", "data-team": r.t.id, style: `--c:${r.t.color}` }, pos, name, el("div", { class: "lane-track" }, car), sec, gauges, points)
+    const name = el("span", { class: "lane-name" }, r.team.name)
+    const gauges = el("span", { class: "fits lane-gauges", "data-team": r.team.id })
+    const done = el("b", { class: "lane-done" })
+    const lane = el("div", { class: "lane", "data-team": r.team.id, style: `--c:${r.team.color}` }, pos, name, el("div", { class: "lane-track" }, car), sec, gauges, done)
     body.append(lane)
-    lanes.set(r.t.id, { lane, car, sec, pos, name, gauges, points, gaugeKey: "" })
+    lanes.set(r.team.id, { lane, car, sec, pos, gauges, done, gaugeKey: "" })
   }
   const axis = el("div", { class: "ladder-axis" }, el("span", {}), el("span", {}),
-    el("div", { class: "axis-track" }, [0, 0.35, 0.7, 1.05, 1.4].map((v) => el("span", { style: `--p:${v / LADDER_MAX}` }, `${v.toFixed(2)} s`))), el("span", {}, "Found"), el("span", {}, "Tables"), el("span", {}, "Pts"))
+    el("div", { class: "axis-track" }, [0, 0.5, 1, 1.5].map((v) => el("span", { style: `--p:${v / LADDER_MAX}` }, `${v.toFixed(2)} s`))), el("span", {}, "Found"), el("span", {}, "FIT per table"), el("span", {}, "Done"))
   const node = el("div", { class: "ladder", id: "lapLadder" }, axis, body)
   ladder = { node, lanes }
   updateLadder(rows)
   return node
 }
 
+/** Cars slide along their lane and lanes slide into their new place: a finished table moves the ladder at once. */
 function updateLadder(rows) {
+  const ids = state.settings.stations
   rows.forEach((r, i) => {
-    const l = ladder.lanes.get(r.t.id)
+    const l = ladder.lanes.get(r.team.id)
     if (!l) return
     l.lane.style.transform = `translateY(${i * LANE_PX}px)`
     l.pos.textContent = String(i + 1)
-    l.name.replaceChildren(r.t.name, r.waiting ? el("small", {}, ` +${r.waiting} waiting`) : "")
     l.car.style.setProperty("--p", Math.min(1, r.seconds / LADDER_MAX).toFixed(3))
     l.car.dataset.seconds = r.seconds.toFixed(2)
     l.sec.textContent = r.seconds > 0 ? `−${r.seconds.toFixed(2)} s` : "0.00 s"
-    const gaugeKey = JSON.stringify(r.fits)
+    const fits = ids.map((id) => r.tables[id])
+    const gaugeKey = JSON.stringify(fits.map((t) => [t.finished, t.fit, t.state, t.upgrade?.id]))
     if (gaugeKey !== l.gaugeKey) {
       l.gaugeKey = gaugeKey
-      l.gauges.replaceChildren(...r.fits.map((f) => miniFit(f.fit, { status: f.status, grey: !f.approved, size: 30, title: `${C.byId(C.STATIONS, f.id).name}: ${Number.isFinite(f.fit) ? `FIT ${f.fit}` : "not all locked"}${f.approved ? "" : " · not approved"}` })))
+      l.gauges.replaceChildren(...fits.map((t) => miniFit(t.finished ? t.fit : NaN, { status: t.state, grey: !t.finished, size: 30, title: `${C.byId(C.STATIONS, t.station).name}: ${t.finished ? `FIT ${t.fit}${t.upgrade ? ` · ${C.upgradeLabel(t.upgrade)}` : ""}` : WORDS.notPlayed.toLowerCase()}` })))
     }
-    l.points.textContent = String(r.points)
+    l.done.textContent = `${r.done}/${ids.length}`
   })
+}
+
+/** The latest results, newest first: a table finished, a design not allowed, an upgrade earned. */
+function updateTicker() {
+  const list = (state.recent || []).slice(0, TICKER_LINES)
+  patchSlot(document.getElementById("resultsTicker"), JSON.stringify(list.map((e) => [e.at, e.text])), () => (list.length
+    ? list.map((e, i) => el("div", { class: `ev ${e.kind === "found" ? "good" : e.kind === "blocked" ? "bad" : "upgrade"}${i === 0 ? " newest" : ""}`, "data-kind": e.kind }, e.text))
+    : el("p", { class: "muted small", id: "noResults" }, "Results appear here the moment a team finishes a table.")))
 }
 
 function runRacePanel() {
   const password = el("input", { type: "password", id: "racePassword", placeholder: WORDS.racePassword, autocomplete: "off", maxlength: 64 })
   const go = async () => {
     if (!password.value) return toast(`Enter the ${WORDS.racePassword.toLowerCase()}`)
-    if (playOpen(state) && !(await confirmDialog("Run the race now? Play ends for every table, and tables not approved race on the customer's existing setup.", WORDS.runRace))) return
+    if (playOpen(state) && !(await confirmDialog("Run the race now? Play ends for every table, and a table that is not finished races on the standard setup.", WORDS.runRace))) return
     try {
       await post("/api/race/run", { password: password.value }, false)
     } catch (err) {
@@ -197,19 +198,25 @@ function renderWaiting() {
   const info = phaseHeader()
   sub.dataset.phase = info.id
   sub.textContent = info.line
-  const rows = liveRows()
+  const rows = standings(state)
   const skeleton = JSON.stringify(["wait", info.id, state.teams.map((t) => [t.id, t.name, t.color])])
-  if (skeleton === viewKey && ladder && document.getElementById("lapLadder")) return updateLadder(rows)
+  if (skeleton === viewKey && ladder && document.getElementById("lapLadder")) {
+    updateLadder(rows)
+    return updateTicker()
+  }
   if (document.activeElement?.id === "racePassword") return
   viewKey = skeleton
   ladder = null
-  const standings = rows.length ? buildLadder(rows) : null
+  const lanes = rows.length ? buildLadder(rows) : null
   app.replaceChildren(el("div", { class: "projector" },
-    el("div", { class: "panel phase-panel" }, el("div", { class: "phase-name" }, info.name),
-      info.id === "open" ? null : el("div", { class: "phase-clock", id: "phaseClock" }, lapBox.textContent), el("p", { class: "muted" }, info.line)),
-    el("div", { class: "panel" }, el("h2", {}, "Lap-time ladder"), el("p", { class: "small muted" }, `Each car sits at the seconds per lap its approved tables have found (${WORDS.todaySetup.toLowerCase()} finds 0.00 s). Four FIT gauges per team, grey until approved. The race runs on these seconds plus incidents.`),
-      standings || el("div", { class: "empty-state", id: "noTeams" }, el("b", {}, "No teams yet"), el("p", { class: "muted" }, "Teams add themselves on the table iPads. Each one gets a car here the moment it joins."))),
+    el("div", { class: "projector-side" },
+      el("div", { class: "panel phase-panel" }, el("div", { class: "phase-name" }, info.name),
+        info.id === "open" ? null : el("div", { class: "phase-clock", id: "phaseClock" }, lapBox.textContent), el("p", { class: "muted" }, info.line)),
+      el("div", { class: "panel" }, el("h2", {}, "Latest results"), el("div", { class: "ticker", id: "resultsTicker" }))),
+    el("div", { class: "panel" }, el("h2", {}, "Lap-time ladder"), el("p", { class: "small muted" }, `Each car sits at the seconds per lap its finished tables have found (${WORDS.standardSetup.toLowerCase()} finds 0.00 s), and moves the moment a third choice locks. Four FIT rings per team, grey until that table is finished.`),
+      lanes || el("div", { class: "empty-state", id: "noTeams" }, el("b", {}, "No teams yet"), el("p", { class: "muted" }, "Teams add themselves on the table iPads. Each one gets a car here the moment it joins."))),
     rows.length ? runRacePanel() : null))
+  updateTicker()
 }
 
 /* ------------------------------------------------------------ COTA */
@@ -379,30 +386,46 @@ function renderResults() {
     el("tbody", {}, result.results.map((r) => el("tr", {},
       el("td", {}, r.position), el("td", {}, el("b", { style: `color:${r.color}` }, r.name), r.id === result.fastestLap ? " ⏱" : ""),
       el("td", {}, r.position === 1 ? "Winner" : `+${r.gap.toFixed(1)}s`),
-      el("td", {}, `${state.settings.stations.length - r.missed.length - r.notApproved.length}/${state.settings.stations.length}`),
+      el("td", {}, `${state.settings.stations.length - (r.notPlayed || []).length}/${state.settings.stations.length}`),
       el("td", {}, `${r.racePoints} × ${RACE_POINT_MULT}`), el("td", {}, r.pitch), el("td", {}, r.penaltyPoints ? `−${r.penaltyPoints}` : "—"), el("td", {}, el("b", {}, r.score))))))
   app.replaceChildren(el("div", { class: "race-report" }, podiumGraphic(result),
     el("div", { class: "panel" }, el("h2", { style: "margin-bottom:8px" }, `${C.FINALE.race} classification`), el("div", { class: "table-scroll" }, classification))))
 }
 
-/* ------------------------------------------------------------ readouts */
+/* ------------------------------------------------------------ readouts, ending on What we learned */
+
+/** The views the projector cycles through: every team's readout in championship order, then What we learned. */
+const cycleIds = () => [...state.race.result.standings.map((s) => s.id), LEARNED]
 
 function readoutChooser(active) {
+  const hold = (id) => { held = id; viewKey = ""; renderReadouts() }
   return el("div", { class: "readout-chooser", id: "readoutChooser" },
-    state.race.result.standings.map((s) => el("button", { class: `chooser-chip${s.id === active ? " on" : ""}`, "data-team": s.id, style: `--c:${s.color}`, onclick: () => { held = s.id; viewKey = ""; renderReadouts() } }, s.name)),
-    held ? button("Cycle", () => { held = null; cycleAt = Date.now(); viewKey = ""; renderReadouts() }, { small: true }) : el("span", { class: "muted small" }, `Cycling every ${CYCLE_MS / 1000} s · tap a team to hold`))
+    state.race.result.standings.map((s) => el("button", { class: `chooser-chip${s.id === active ? " on" : ""}`, "data-team": s.id, style: `--c:${s.color}`, onclick: () => hold(s.id) }, s.name)),
+    el("button", { class: `chooser-chip${active === LEARNED ? " on" : ""}`, id: "learnedChip", style: "--c:#22c55e", onclick: () => hold(LEARNED) }, "What we learned"),
+    held ? button("Cycle", () => { held = null; cycleAt = Date.now(); viewKey = ""; renderReadouts() }, { small: true }) : el("span", { class: "muted small" }, `Cycling every ${CYCLE_MS / 1000} s · tap one to hold`))
+}
+
+/** The four principles, each with how the room did on it. */
+function learnedView() {
+  return el("div", { class: "learned", id: "learned" },
+    el("h2", {}, "What we learned"),
+    el("div", { class: "learned-grid" }, learnedFor(state).map((l) => el("section", { class: "learned-card", "data-station": l.station, style: `--table:${l.color}` },
+      el("span", { class: "problem-tag" }, l.name),
+      el("p", { class: "learned-why" }, l.why),
+      el("p", { class: "learned-provider" }, l.provider),
+      el("p", { class: "learned-room" }, l.room, l.upgrades ? ` ${l.upgrades} upgrade${l.upgrades === 1 ? "" : "s"} earned from the Solutions Architect.` : "")))))
 }
 
 function renderReadouts() {
-  const standings = state.race.result.standings
-  const id = held || standings[cycleIndex % standings.length]?.id
+  const ids = cycleIds()
+  const id = held || ids[cycleIndex % ids.length]
   const team = state.teams.find((t) => t.id === id)
   const key = `readout-${state.race.seed}-${id}-${Boolean(held)}`
-  if (!team || viewKey === key) return
+  if ((!team && id !== LEARNED) || viewKey === key) return
   viewKey = key
   sub.dataset.phase = "readout"
-  sub.textContent = "Readouts: what went well and what to do differently"
-  app.replaceChildren(el("div", { class: "readout-page" }, readoutChooser(id), readoutCard(readoutFor(team, state.race.result, state.settings.stations, state.race.budget || state.settings.budget))))
+  sub.textContent = id === LEARNED ? "What we learned: the four principles, and how the room did" : "Readouts: what went well and what to do differently"
+  app.replaceChildren(el("div", { class: "readout-page" }, readoutChooser(id), id === LEARNED ? learnedView() : readoutCard(readoutFor(team, state.race.result, state.settings.stations, state.race.budget || state.settings.budget))))
 }
 
 /** race.html?team=<id>: one team's readout on one screen, for a screenshot. */

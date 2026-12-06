@@ -888,3 +888,65 @@ dl.brief-words { font-size: 15px; }
   .verdict-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .verdict-hero, .upgrade-earned.celebrate, .lane, .lane-car { animation: none !important; transition: none !important; } }
+
+/* ----------------------------------------------------------- host progress grid, the SA view, the ticker and What we learned */
+.station-head .station-title { flex: 1 1 0; max-width: none; }
+.scene.compact { grid-template-areas: "stage head"; }
+.scene.compact .scene-problem p.scene-line { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scene-line { margin: 0; }
+
+.grid.progress td { vertical-align: top; }
+.fit-cell { align-items: flex-start; gap: 8px; }
+.cell-words { display: grid; gap: 3px; justify-items: start; min-width: 0; }
+.cell-status { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.fit-cell.done .cell-status { color: #86efac; font-size: 16px; }
+.upgrade-btn { min-height: 44px; padding: 0 10px; font-size: 13px; }
+.upgrade-dialog { width: min(520px, 94vw); max-height: 92vh; overflow: auto; }
+.upgrade-dialog p { margin: 0; }
+.upgrade-option { display: grid; gap: 3px; text-align: left; padding: 12px 14px; min-height: 64px; border-radius: 12px; border: 2px solid #a16207; background: #251d06; }
+.upgrade-option:active { border-color: #eab308; }
+.upgrade-option b { font-size: 17px; color: #fde68a; }
+.upgrade-option span { font-size: 14px; }
+.upgrade-option small { font-size: 12px; color: var(--muted); }
+
+.sa-view { display: grid; gap: 12px; padding: 12px 12px 80px; max-width: 900px; margin: 0 auto; }
+.sa-view .slot:empty { display: none; }
+.sa-view .panel { display: grid; gap: 10px; }
+.sa-view p { margin: 0; }
+.sa-ask { font-size: 16px; }
+.sa-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.sa-card { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); border-left: 6px solid var(--muted); }
+.sa-card.tone-zone { border-left-color: var(--green); }
+.sa-card.tone-bad { border-left-color: var(--bad); }
+.sa-card.tone-off { border-left-color: var(--amber); }
+.sa-card-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; }
+.sa-card-head .team-chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--panel); }
+.sa-card-result { display: grid; justify-items: end; line-height: 1.15; }
+.sa-card-result b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.sa-status { font-size: 13px; font-weight: 800; }
+.sa-status.zone { color: #86efac; }
+.sa-status.bad { color: #fca5a5; }
+.sa-status.off { color: #fde68a; }
+.sa-choices { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 14px; }
+.sa-why { font-size: 14px; color: #fdba74; font-weight: 700; }
+.sa-card .btn { width: 100%; }
+.sa-playing { display: flex; flex-wrap: wrap; gap: 8px; }
+.sa-playing .team-chip small { color: var(--muted); font-weight: 600; margin-left: 6px; }
+
+.projector-side { display: grid; gap: 16px; align-content: start; }
+.ticker .ev.upgrade { border-left-color: #eab308; }
+.ticker .ev.newest { animation: pop 0.45s ease; font-weight: 800; }
+.ticker p { margin: 0; }
+.ladder-axis, .lane { grid-template-columns: 26px 150px minmax(0, 1fr) 84px 140px 40px; }
+.lane-done { text-align: right; font-size: 17px; font-variant-numeric: tabular-nums; }
+
+.learned { display: grid; gap: 14px; }
+.learned h2 { font-size: 34px; }
+.learned-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.learned-card { --table: var(--red); display: grid; gap: 8px; align-content: start; padding: 18px 20px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); border-top: 6px solid var(--table); }
+.learned-card p { margin: 0; }
+.learned-why { font-size: 26px; font-weight: 800; line-height: 1.2; }
+.learned-provider { font-size: 17px; color: #cbd5e1; }
+.learned-room { font-size: 20px; font-weight: 800; color: #86efac; }
+@media (max-width: 760px) { .learned-grid { grid-template-columns: 1fr; } }
+.thumb.standard { opacity: 0.75; border-top-color: #6b7280; }
