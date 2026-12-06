@@ -1,0 +1,4 @@
+# Sent with every page, script and style on Cloudflare, as the Node server sends them itself.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
