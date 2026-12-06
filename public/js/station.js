@@ -1,61 +1,62 @@
+/**
+ * The team's screen, on a table iPad or any other device. Choose or add your team, then:
+ * the team hub (who you are, the four tables, your seconds and position, what is next), and one
+ * screen per table: the mission card, three one-shot choices, and the verdict the moment the third
+ * one locks. Polling patches the page in place: it never rebuilds a view or moves the scroll.
+ */
 import * as C from "/js/catalog.js"
-import { createBoard, learningCard } from "/js/board.js"
-import { planSheet, queueStatus } from "/js/plan.js"
-import { designStatus, lockedDials, ghostsAt, attemptWord, PITCH_SECONDS } from "/js/approval.js"
-import { BRIEF_GATE_SECONDS } from "/js/briefs.js"
+import { createBoard, miniFit, verdictWord, fitTone } from "/js/board.js"
+import { sceneThumb } from "/js/scene.js"
 import { briefView } from "/js/briefview.js"
-import { phaseOf, phaseInfo, phaseRemainingMs, playOpen } from "/js/session.js"
-import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, WORDS, button, stateBanner, panel, teamChip, tabBar, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
+import { lockedDials, tableResult, standings, betterSetup, millions } from "/js/model.js"
+import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
+import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
 
 installErrorLogging("table")
 
 const params = new URLSearchParams(location.search)
 const requested = params.get("station") || ""
-const station = C.byId(C.STATIONS, requested)
+/** The table this iPad sits on (its address names it), or null on a device that is not at a table. */
+const home = C.byId(C.STATIONS, requested)
 const app = document.getElementById("app")
 const strip = document.getElementById("teamStrip")
 const timerBox = document.getElementById("timer")
 const roundTag = document.getElementById("roundTag")
-document.getElementById("tools").replaceChildren(instructionsButton("team"), button(WORDS.returnHome, () => returnHome(), { small: true }))
+const title = document.getElementById("stationName")
+const subTitle = document.getElementById("subTitle")
+document.getElementById("tools").replaceChildren(instructionsButton("team"), button(WORDS.returnHome, () => { location.href = "/" }, { small: true }))
 
-if (!station) {
+if (requested && !home) {
   const old = C.RETIRED_STATIONS[requested]
   document.title = "Podium · Table not in play"
-  document.getElementById("stationName").textContent = old ? `${old} table` : "Unknown table"
+  title.textContent = old ? `${old} table` : "Unknown table"
   app.replaceChildren(el("div", { class: "workspace-single" }, el("div", { class: "panel step-zero" },
     el("h2", {}, "This table is not in play"),
     el("p", {}, old ? `The ${old} table is not part of this game. Podium 2027 now has four tables.` : "This link does not match a table in this game."),
-    el("div", { class: "tiles" }, C.STATIONS.map((s) => el("a", { class: "tile", href: `/station.html?station=${s.id}`, style: `--c:${s.color}` }, el("b", {}, s.name), el("span", { class: "muted" }, s.architect)))),
-    el("div", { class: "actions" }, el("a", { class: "btn primary", href: "/", style: "display:inline-flex;align-items:center;text-decoration:none" }, WORDS.returnHome)))))
+    el("div", { class: "tiles" }, C.STATIONS.map((s) => el("a", { class: "tile", href: `/station.html?station=${s.id}`, style: `--c:${s.color}` }, el("b", {}, s.name), el("span", { class: "muted" }, s.problem)))),
+    el("div", { class: "actions" }, el("a", { class: "btn primary link-btn", href: "/" }, WORDS.returnHome)))))
   timerBox.textContent = "--:--"
   roundTag.textContent = ""
 } else {
-  startTable()
+  start()
 }
 
-function returnHome() {
-  location.href = "/"
-}
-
-function startTable() {
-  const KEY_TEAM = `podium-team-${station.id}`
-  document.title = `Podium · ${station.name}`
-  document.getElementById("stationName").textContent = station.name
-  document.getElementById("pitchTo").textContent = `Pitch to: ${station.architect}`
-
+function start() {
+  const KEY = "podium-team"
   let state = null
   let offset = 0
-  let tab = "brief"
-  let teamId = sessionStorage.getItem(KEY_TEAM) || ""
+  /** The team this device plays as: remembered per browser tab, for this game only. */
+  let teamId = ""
+  let remembered = null
+  try { remembered = JSON.parse(sessionStorage.getItem(KEY) || "null") } catch { remembered = null }
+  /** The table on screen, or null for the team hub. A table iPad opens on its own table. */
+  let open = home?.id || null
   /** Dials tapped but not yet confirmed by the server (dial id → option id). */
   let pending = {}
-  let gameId = null
   /** The structural key of what is on screen: the page is rebuilt only when it changes. */
   let shape = ""
-  /** The live Tune board, kept across polls so needles animate instead of jumping. */
-  let tune = null
-  /** The brief gate: when this team opened the brief here, and whether they reached its end. */
-  let gate = { key: "", openedAt: 0, reachedEnd: false, observer: null }
+  /** The live board of the open table, kept across polls so needles animate instead of jumping. */
+  let live = null
 
   const toast = (text) => {
     const node = el("div", { class: "toast" }, text)
@@ -70,45 +71,21 @@ function startTable() {
       strip.classList.add("hidden")
       app.replaceChildren(el("div", { class: "workspace-single" }, stateBanner("Reconnecting to the game server. This page retries every second.", "info")))
       shape = ""
-      tune = null
+      live = null
       return
     }
-    if (gameId && state.id !== gameId) forgetTeam()
-    gameId = state.id
-    seatHere()
+    if (remembered) {
+      if (remembered.game === state.id && state.teams.some((t) => t.id === remembered.team)) teamId = remembered.team
+      remembered = null
+    }
     render()
   })
 
   function forgetTeam() {
     teamId = ""
     pending = {}
-    tune = null
-    sessionStorage.removeItem(KEY_TEAM)
-  }
-
-  /** Check the chosen team in at this table while play is open (the host's live feed shows it). */
-  let checkingIn = false
-  function seatHere() {
-    const team = state?.teams?.find((t) => t.id === teamId)
-    if (!team || checkingIn || !playOpen(state)) return
-    if (state.tables?.[station.id]?.team === team.id) return
-    checkingIn = true
-    post(`/api/teams/${team.id}/checkin`, { station: station.id }).then(() => watcher.refresh()).catch(() => {}).finally(() => { checkingIn = false })
-  }
-
-  setInterval(() => {
-    const team = state?.teams?.find((t) => t.id === teamId)
-    if (!team || document.hidden || document.body.classList.contains("offline")) return
-    post(`/api/teams/${team.id}/presence`, { station: station.id, step: tab }).catch(() => {})
-  }, 5000)
-
-  async function switchTeam() {
-    const team = currentTeam()
-    if (team) await post(`/api/teams/${team.id}/checkout`, { station: station.id }).catch(() => {})
-    forgetTeam()
-    tab = "brief"
-    render(true)
-    window.scrollTo({ top: 0 })
+    live = null
+    sessionStorage.removeItem(KEY)
   }
 
   function currentTeam() {
@@ -118,76 +95,39 @@ function startTable() {
     return team || null
   }
 
-  function chooseTeam(id) {
-    teamId = id
+  /** Moving between the hub, a table and its verdict is the one time the page scrolls on its own: a new screen starts at the top. */
+  function show(stationId) {
+    open = stationId
     pending = {}
-    tune = null
-    sessionStorage.setItem(KEY_TEAM, id)
-    const team = currentTeam()
-    tab = team && briefRead(team) ? "tune" : "brief"
-    seatHere()
     render(true)
     window.scrollTo({ top: 0 })
   }
 
-  /** Moving between steps is the one time the page scrolls on its own: a new step starts at the top. */
-  function goTab(name) {
-    const team = currentTeam()
-    if (name !== "brief" && team && !briefRead(team)) return toast(`${WORDS.readTheBrief} first`)
-    tab = name
-    render(true)
-    window.scrollTo({ top: 0 })
+  function chooseTeam(id) {
+    teamId = id
+    sessionStorage.setItem(KEY, JSON.stringify({ game: state.id, team: id }))
+    show(home?.id || null)
+  }
+
+  function switchTeam() {
+    forgetTeam()
+    show(home?.id || null)
   }
 
   const budget = () => state.settings.budget || C.DEFAULT_BUDGET
+  const inPlay = () => state.settings.stations.map((id) => C.byId(C.STATIONS, id)).filter(Boolean)
   const choicesNow = (team) => ({ ...team.choices, ...pending })
-  const notInPlay = () => !state.settings.stations.includes(station.id)
-  const briefRead = (team) => Boolean(team.briefRead?.[station.id])
-  const hasPlan = (team) => Boolean(team.plans?.[station.id])
-  /** The dials this team has locked here, counting taps the server has not confirmed yet. */
-  const chosenDials = (team) => [...new Set([...lockedDials(team, station.id), ...Object.keys(pending)])]
-  const dialCount = C.decisionsFor(station.id).length
-
-  /* ------------------------------------------------------------ learning moments */
-
-  const learnedKey = () => `podium-learned-${state.id}-${teamId}`
-  const learned = () => { try { return new Set(JSON.parse(sessionStorage.getItem(learnedKey()) || "[]")) } catch { return new Set() } }
-  const markLearned = () => sessionStorage.setItem(learnedKey(), JSON.stringify([...learned(), station.id]))
+  /** The dials this team has locked at the open table, counting taps the server has not confirmed yet. */
+  const chosenDials = (team) => [...new Set([...lockedDials(team, open), ...Object.keys(pending)])]
+  const money = (v) => (v >= 1e6 ? millions(v) : `$${Math.round(v / 1e3)}k`)
 
   /** Why dials are closed for everyone right now, or null. Play is open, timed or not, until time is up or the race runs. */
   function phaseReason() {
     const phase = phaseOf(state)
-    if (phase === "ended") return [`Time is up: every table is locked. Tables not approved race on ${WORDS.todaySetup.toLowerCase()}.`, "bad"]
-    if (phase === "race" || phase === "readout") return ["The race has run: the dials are locked.", "bad"]
+    if (phase === "ended") return ["Time is up: every table is locked. A table that is not finished stays on the standard setup.", "bad"]
+    if (phase === "race" || phase === "readout") return ["The race has run: the tables are locked.", "bad"]
     return null
   }
-
-  /** The one state banner for this team at this table: phase, not in play, approved, rejected, locked. */
-  function banner(team) {
-    if (notInPlay()) return stateBanner("This table is not in play in this game. Use Return to home to choose another table.", "bad")
-    const reason = phaseReason()
-    if (!team) return reason ? stateBanner(...reason) : null
-    const d = designStatus(state, team, station.id)
-    const nth = d.attempts > 1 ? ` on the ${attemptWord(d.attempts)}` : ""
-    if (d.status === "approved") return stateBanner(`${WORDS.approved} by ${d.review.by}${nth}: this board races as locked.`, "good")
-    const phase = phaseOf(state)
-    if (reason) {
-      if (phase === "ended" && d.plan && !state.race) return stateBanner(`Time is up. Your three choices were locked in time: call the Solutions Architect and pitch. Until approved, this table races on ${WORDS.todaySetup.toLowerCase()}.`, "warn")
-      if (phase === "ended" && (d.status === "rejected" || d.status === "adjusting")) return stateBanner(`Time is up: the design the SA rejected was not replaced, so this table races on ${WORDS.todaySetup.toLowerCase()}.`, "bad")
-      return stateBanner(...reason)
-    }
-    if (d.status === "rejected" || d.status === "adjusting") {
-      return el("div", { class: "state-banner bad rejected-banner", role: "status", id: "rejectedBanner" }, el("b", {}, WORDS.rejected(d.review?.reason)), d.status === "adjusting" ? ` ${WORDS.lockedCount(lockedDials(team, station.id).length, dialCount)}.` : "")
-    }
-    if (d.plan && tab !== "pitch") {
-      if (d.status === "waiting") return stateBanner(`${WORDS.waitingForArchitect}. ${queueStatus(state, team.id, station.id)?.text || ""}`, "info")
-      if (d.status === "pitching") return stateBanner(`${WORDS.pitching} to ${d.pitch.by}.`, "good")
-      return stateBanner(`${WORDS.allLocked} (${WORDS.attempt(d.attempts).toLowerCase()}): go to Pitch and call the Solutions Architect.`, "info")
-    }
-    return null
-  }
-
-  const dialsLocked = (team) => Boolean(phaseReason()) || notInPlay() || hasPlan(team) || !briefRead(team)
 
   /* ------------------------------------------------------------ header */
 
@@ -204,25 +144,67 @@ function startTable() {
   setInterval(() => {
     try {
       if (state && gameClock(state)) renderClock()
-      const pitch = document.getElementById("stationPitch")
-      if (pitch) setText(pitch, clock(Number(pitch.dataset.ends) - (Date.now() + offset)))
-      tickGate()
     } catch (err) {
       console.error("[podium] timer", err)
     }
   }, 250)
 
-  function renderStrip(team) {
-    strip.classList.toggle("hidden", !team)
-    if (!team) {
-      strip.dataset.key = ""
-      return strip.replaceChildren()
-    }
-    const key = JSON.stringify([team.id, team.name, team.color, budget()])
-    if (strip.dataset.key === key) return
-    strip.dataset.key = key
-    strip.replaceChildren(teamChip(team), el("span", { class: "muted small" }, `${station.name} · ${C.budgetFor(budget()).name} budget`), button(WORDS.switchTeam, () => switchTeam(), { small: true }))
+  function renderHeader(team) {
+    const station = team && open ? C.byId(C.STATIONS, open) : null
+    const name = station ? station.name : team ? WORDS.teamHub : home ? home.name : "Podium 2027"
+    setText(title, name)
+    setText(subTitle, station ? `Your SA: ${station.architect}` : team ? "Four tables, three choices each" : WORDS.chooseTeam)
+    if (document.title !== `Podium · ${name}`) document.title = `Podium · ${name}`
   }
+
+  /* ------------------------------------------------------------ the team's standing, shared by the hub, the strip and the verdict */
+
+  /** This team's row of the ladder: its tables, seconds, position and how many teams there are. */
+  function standing(team) {
+    const rows = standings(state)
+    const row = rows.find((r) => r.team.id === team.id)
+    return { ...row, of: rows.length }
+  }
+
+  /** A table's status in a few words: Not started, 1 of 3, 2 of 3, or done with its seconds. */
+  function statusWords(t) {
+    if (!t.finished) return t.locked ? `${t.locked} of ${t.of}` : WORDS.notStarted
+    return t.board.allowed ? `${WORDS.done} · ${t.seconds.toFixed(2)} s` : `${WORDS.done} · ${WORDS.notAllowed.toLowerCase()}`
+  }
+
+  const tileKey = (t) => [t.station, t.locked, t.finished, t.seconds, t.fit, t.state, t.upgrade?.id]
+
+  /* ------------------------------------------------------------ the strip: the hub in one line, on top of every table */
+
+  function renderStrip(team) {
+    const on = Boolean(team && open)
+    strip.classList.toggle("hidden", !on)
+    if (!on) {
+      strip.dataset.key = ""
+      strip.replaceChildren()
+      return measureBars()
+    }
+    const s = standing(team)
+    const tables = inPlay().map((st) => s.tables[st.id])
+    patchSlot(strip, JSON.stringify([team.id, team.name, team.color, open, s.seconds, s.position, s.of, tables.map(tileKey)]), () => [
+      el("button", { class: "strip-team", id: "stripHub", title: WORDS.teamHub, onclick: () => show(null) }, el("i", { style: `background:${team.color}` }), el("b", {}, team.name)),
+      el("div", { class: "strip-tiles" }, tables.map((t) => {
+        const st = C.byId(C.STATIONS, t.station)
+        return el("button", { class: `strip-tile${t.station === open ? " on" : ""}${t.finished ? " done" : ""}`, "data-station": t.station, style: `--c:${st.color}`, onclick: () => show(t.station) },
+          el("b", {}, st.name), el("span", {}, statusWords(t)))
+      })),
+      el("div", { class: "strip-total" }, el("b", {}, `${s.seconds.toFixed(2)} s`), el("span", {}, `P${s.position} of ${s.of}`)),
+      el("button", { class: "btn small-btn quiet", id: "switchTeam", onclick: switchTeam }, WORDS.switchTeam),
+    ]) && measureBars()
+  }
+
+  /** The sticky scene sits under the header and the strip: tell the stylesheet how tall they are on this device. */
+  function measureBars() {
+    const head = document.querySelector(".topbar")?.offsetHeight || 0
+    document.documentElement.style.setProperty("--head-h", `${head}px`)
+    document.documentElement.style.setProperty("--bars-h", `${head + strip.offsetHeight}px`)
+  }
+  window.addEventListener("resize", measureBars)
 
   /* ------------------------------------------------------------ step 0: choose your team */
 
@@ -234,26 +216,27 @@ function startTable() {
     if (shape !== "zero" || !document.getElementById("teamGridSlot")) {
       shape = "zero"
       replaceKeepingScroll(app, el("div", { class: "workspace-single" }, el("div", { class: "panel step-zero" },
-        el("h2", {}, WORDS.chooseTeam), el("p", { class: "muted" }, `${station.name} · pitch to the ${station.architect}.`),
+        el("h2", {}, WORDS.chooseTeam), el("p", { class: "muted" }, home ? `${home.name}: ${home.problem}` : "Pick your team to open its hub: the four tables, your seconds found and your position."),
         el("div", { id: "zeroBanner" }), el("div", { id: "teamGridSlot" }), el("div", { id: "addTeamSlot" }))))
     }
-    const b = banner(null)
-    patchSlot(document.getElementById("zeroBanner"), b ? `${b.className}|${b.textContent}` : "", () => b)
-    patchSlot(document.getElementById("teamGridSlot"), JSON.stringify([state.teams.map((t) => [t.id, t.name, t.color]), state.tables]), () => {
+    const reason = phaseReason()
+    patchSlot(document.getElementById("zeroBanner"), reason ? reason[0] : "", () => (reason ? stateBanner(...reason) : null))
+    const rows = standings(state)
+    patchSlot(document.getElementById("teamGridSlot"), JSON.stringify(rows.map((r) => [r.team.id, r.team.name, r.team.color, r.done, r.seconds])), () => {
       if (!state.teams.length) return el("p", { class: "muted", id: "noTeams" }, "No teams yet. Add yours below: it takes one tap.")
       return el("div", { class: "team-grid", id: "teamGrid" }, state.teams.map((t) => {
-        const at = Object.entries(state.tables || {}).find(([, seat]) => seat.team === t.id)?.[0]
-        const where = at === station.id ? "Checked in here" : at ? `At ${C.byId(C.STATIONS, at)?.name || at}` : "Free to start here"
-        return el("button", { class: "team-button", "data-team": t.id, onclick: () => chooseTeam(t.id) }, el("i", { style: `background:${t.color}` }), el("b", {}, t.name), el("span", {}, where))
+        const r = rows.find((x) => x.team.id === t.id)
+        return el("button", { class: "team-button", "data-team": t.id, onclick: () => chooseTeam(t.id) }, el("i", { style: `background:${t.color}` }), el("b", {}, t.name),
+          el("span", {}, r.done ? `${r.done} of ${state.settings.stations.length} tables done · ${r.seconds.toFixed(2)} s` : "No table finished yet"))
       }))
     })
     const full = state.teams.length >= C.MAX_TEAMS
-    patchSlot(document.getElementById("addTeamSlot"), JSON.stringify([full, Boolean(phaseReason()), notInPlay()]), () => addTeamBox(full))
+    patchSlot(document.getElementById("addTeamSlot"), JSON.stringify([full, Boolean(reason)]), () => addTeamBox(full))
   }
 
   /** Add your team: a name, one tap, and the team is in. No PIN; the server trims and checks the name. */
   function addTeamBox(full) {
-    if (phaseReason() || notInPlay()) return null
+    if (phaseReason()) return null
     if (full) return el("div", { class: "state-banner info", role: "status", id: "teamsFull" }, `All ${C.MAX_TEAMS} team places are taken. Tap your team above, or ask the host to remove one.`)
     const input = el("input", { type: "text", id: "teamName", maxlength: C.TEAM_NAME_MAX, placeholder: "Team name", autocomplete: "off", autocapitalize: "words", enterkeyhint: "go", "aria-label": "Team name" })
     const error = el("p", { class: "form-error hidden", id: "addTeamError", role: "alert" })
@@ -263,7 +246,7 @@ function startTable() {
     return el("div", { class: "add-team", id: "addTeamBox" },
       el("h3", {}, WORDS.addTeam),
       el("div", { class: "row" }, input, el("button", { class: "btn primary", id: "addTeam", onclick: go }, WORDS.addTeam)),
-      el("p", { class: "small muted" }, "Type your team name and tap once. At every other table, tap your team in the list."),
+      el("p", { class: "small muted" }, "Type your team name and tap once. On any other device, tap your team in the list."),
       error)
   }
 
@@ -289,185 +272,175 @@ function startTable() {
     }
   }
 
-  /* ------------------------------------------------------------ 1 · Brief */
+  /* ------------------------------------------------------------ the team hub */
 
-  /** The gate opens when the team reaches the end of the brief, or after BRIEF_GATE_SECONDS. */
-  function gateOpen(team) {
-    if (briefRead(team)) return true
-    return gate.reachedEnd || (gate.openedAt > 0 && Date.now() - gate.openedAt >= BRIEF_GATE_SECONDS * 1000)
+  /** The one obvious next thing: this iPad's table first, then a table already started, then the next one. */
+  function nextTable(s) {
+    const left = inPlay().map((st) => s.tables[st.id]).filter((t) => !t.finished)
+    return left.find((t) => t.station === home?.id) || left.find((t) => t.locked) || left[0] || null
   }
 
-  function tickGate() {
-    const btn = document.getElementById("readBrief")
-    const team = state && currentTeam()
-    if (!btn || !team) return
-    const open = gateOpen(team)
-    if (btn.disabled === !open) return
-    btn.disabled = !open
-    document.getElementById("briefGateHint")?.classList.toggle("hidden", open)
+  function renderHub() {
+    return [el("div", { id: "bannerSlot" }), el("section", { class: "panel hub", id: "hub" }, el("div", { id: "hubHead" }), el("div", { id: "hubNext" }), el("div", { class: "hub-tiles", id: "hubTiles" }))]
   }
 
-  function watchBriefEnd() {
-    gate.observer?.disconnect()
-    gate.observer = null
-    const end = document.getElementById("briefEnd")
-    if (!end || typeof IntersectionObserver !== "function") return
-    gate.observer = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return
-      gate.reachedEnd = true
-      gate.observer?.disconnect()
-      gate.observer = null
-      tickGate()
-    }, { threshold: 0 })
-    gate.observer.observe(end)
+  function patchHub(team) {
+    const s = standing(team)
+    const tables = inPlay().map((st) => s.tables[st.id])
+    const raced = Boolean(state.race)
+    patchSlot(document.getElementById("hubHead"), JSON.stringify([team.id, team.name, team.color, s.seconds, s.position, s.of, s.done, tables.length]), () => el("div", { class: "hub-head" },
+      el("div", { class: "hub-team" }, el("i", { style: `background:${team.color}` }), el("h2", { id: "hubTeam" }, team.name),
+        el("button", { class: "btn small-btn quiet", id: "switchTeam", onclick: switchTeam }, WORDS.switchTeam)),
+      el("div", { class: "hub-stats" },
+        el("div", { class: "hub-stat big" }, el("b", { id: "hubSeconds" }, `${s.seconds.toFixed(2)} s`), el("span", {}, "found per lap")),
+        el("div", { class: "hub-stat" }, el("b", { id: "hubPosition" }, `P${s.position}`), el("span", {}, `of ${s.of} team${s.of === 1 ? "" : "s"}`)),
+        el("div", { class: "hub-stat" }, el("b", { id: "hubDone" }, `${s.done} of ${tables.length}`), el("span", {}, "tables done")))))
+    const next = phaseReason() ? null : nextTable(s)
+    patchSlot(document.getElementById("hubNext"), JSON.stringify([next?.station, next?.locked, raced, Boolean(phaseReason()), s.done]), () => {
+      if (raced) return el("a", { class: "btn primary big-btn link-btn", id: "readoutLink", href: `/race.html?team=${encodeURIComponent(team.id)}` }, "Open your readout")
+      if (!next) return el("p", { class: "hub-all-done", id: "hubAllDone" }, phaseReason() ? "The tables are closed. Watch the projector for the race." : "All tables done. Watch the projector: the host runs the race when the room is ready.")
+      const st = C.byId(C.STATIONS, next.station)
+      return el("button", { class: "btn primary big-btn", id: "hubNextBtn", "data-station": st.id, onclick: () => show(st.id) }, next.locked ? `Carry on at ${st.name} (${next.locked} of ${next.of} locked)` : `${s.done ? "Next" : "Start"}: ${st.name}`)
+    })
+    patchSlot(document.getElementById("hubTiles"), JSON.stringify(tables.map(tileKey)), () => tables.map((t) => {
+      const st = C.byId(C.STATIONS, t.station)
+      return el("button", { class: `hub-tile${t.finished ? " done" : ""}`, "data-station": st.id, style: `--c:${st.color}`, onclick: () => show(st.id) },
+        el("div", { class: "hub-tile-head" }, el("b", {}, st.name), t.finished ? miniFit(t.fit, { status: t.state, size: 40, title: `FIT ${t.fit}` }) : null),
+        el("span", { class: "hub-tile-status" }, statusWords(t)),
+        t.upgrade ? el("span", { class: "upgrade-tag" }, C.upgradeLabel(t.upgrade)) : null,
+        el("span", { class: "hub-tile-problem" }, st.problem))
+    }))
   }
 
-  /** Works on the team as it is now: the brief stays on screen while other teams join and the state moves on. */
-  function readBrief() {
+  /* ------------------------------------------------------------ the table: mission card, three taps */
+
+  /** The brief, in a drawer over the page: optional reading that never navigates away or moves the page. */
+  function openHint(stationId) {
+    document.getElementById("hintDrawer")?.remove()
+    const close = () => document.getElementById("hintDrawer")?.remove()
+    document.body.append(el("div", { id: "hintDrawer", class: "drawer-back", onclick: (e) => e.target.id === "hintDrawer" && close() },
+      el("div", { class: "drawer hint-drawer", role: "dialog", "aria-modal": "true", "aria-label": "Hint" },
+        el("button", { class: "btn primary", id: "hintClose", onclick: close }, "Close the hint"),
+        briefView(stationId, { compact: true }))))
+  }
+
+  const hintButton = (stationId) => el("button", { class: "btn small-btn hint-btn", id: "hintBtn", onclick: () => openHint(stationId) }, WORDS.needHint)
+
+  /** Three short lines, readable in five seconds: the problem, the targets and the caps. The rules sit under them, small. */
+  function missionCard(station) {
+    const mult = C.budgetFor(budget()).mult
+    const caps = [`CapEx ${money(station.caps.capex * mult)}`, `OpEx ${money(station.caps.opex * mult)} a year`, station.powerLimit].filter(Boolean)
+    return el("section", { class: "mission", id: "missionCard", style: `--table:${station.color}` },
+      el("div", { class: "mission-head" }, el("span", { class: "problem-tag" }, `${WORDS.mission} · ${station.name}`), hintButton(station.id)),
+      el("p", { class: "mission-problem", id: "missionProblem" }, station.problem),
+      el("p", { class: "mission-line", id: "missionTargets" }, el("b", {}, "Hit "), station.targets.map((t) => t.card).join(" · ")),
+      el("p", { class: "mission-line", id: "missionCaps" }, el("b", {}, "Stay inside "), caps.join(" · ")),
+      el("p", { class: "mission-rules", id: "missionRules" }, station.rules))
+  }
+
+  function turn(decisionId, value) {
     const team = currentTeam()
-    if (!team || !gateOpen(team)) return
-    if (briefRead(team)) return goTab("tune")
-    const btn = document.getElementById("readBrief")
-    if (btn) btn.disabled = true
-    post(`/api/teams/${team.id}/brief`, { station: station.id })
-      .then((res) => {
-        const now = currentTeam()
-        if (now && res?.team) Object.assign(now, res.team)
-        watcher.refresh()
-        goTab("tune")
-      })
-      .catch((err) => {
-        if (btn) btn.disabled = false
-        toast(err.message)
-      })
-  }
-
-  function renderBrief(team) {
-    const key = `${state.id}:${team.id}:${station.id}`
-    if (gate.key !== key) {
-      gate.observer?.disconnect()
-      gate = { key, openedAt: Date.now(), reachedEnd: false, observer: null }
-    }
-    const read = briefRead(team)
-    const open = gateOpen(team)
-    const beforeFirstLock = lockedDials(team, station.id).length === 0 && !hasPlan(team)
-    requestAnimationFrame(watchBriefEnd)
-    return [
-      panel(null, briefView(station.id, { withEnd: true })),
-      el("div", { class: "panel brief-gate", id: "briefGate" },
-        el("div", { class: "actions" }, el("button", { class: "btn primary", id: "readBrief", disabled: !open, onclick: readBrief }, read ? WORDS.goToDecisions : WORDS.readBrief)),
-        read ? null : el("p", { class: `small muted${open ? " hidden" : ""}`, id: "briefGateHint" }, WORDS.briefGateHint),
-        beforeFirstLock ? el("p", { class: "one-shot-warning", id: "oneShotWarning" }, el("b", {}, WORDS.oneShot)) : null),
-    ]
-  }
-
-  /* ------------------------------------------------------------ 2 · Tune: one tap locks a dial */
-
-  function turn(team, decisionId, value) {
-    if (dialsLocked(team)) return toast(banner(team)?.textContent || "The dials are locked")
+    const reason = phaseReason()
+    if (!team || !open) return
+    if (reason) return toast(reason[0])
     if (team.choices[decisionId] !== undefined || pending[decisionId] !== undefined) return
-    const before = tune?.view.board()
+    const station = open
     pending[decisionId] = value
-    const after = refreshTune(team)
-    if (after?.inZone && !before?.inZone && !learned().has(station.id)) {
-      markLearned()
-      showLesson()
-    }
-    post(`/api/teams/${team.id}/choices`, { station: station.id, choices: { [decisionId]: value } })
+    refreshLive(team)
+    post(`/api/teams/${team.id}/choices`, { station, choices: { [decisionId]: value } })
       .then((res) => {
         if (res?.team) Object.assign(team, res.team)
-        if (res?.plan) toast(`${WORDS.allLocked}: go to Pitch and ${WORDS.callArchitect.toLowerCase()}`)
+        watcher.refresh()
+        if (res?.finished && open === station) return show(station)
         render()
-        return post(`/api/teams/${team.id}/sim`, { station: station.id }).catch(() => {})
       })
-      .then(() => watcher.refresh())
       .catch((err) => {
         delete pending[decisionId]
-        refreshTune(team)
+        refreshLive(team)
         toast(err.message)
       })
   }
 
-  function showLesson() {
-    if (!tune) return
-    tune.lesson.replaceChildren(learningCard(station.id, { onClose: () => tune?.lesson.replaceChildren() }))
+  /** Move the live board to the team's current locks without rebuilding it. */
+  function refreshLive(team) {
+    if (!live || live.station !== open) return
+    live.view.update(choicesNow(team), { locked: Boolean(phaseReason()), chosen: chosenDials(team) })
   }
 
-  /** Move the live board to the team's current picks without rebuilding it. */
-  function refreshTune(team) {
-    if (!tune) return null
-    return tune.view.update(choicesNow(team), { locked: dialsLocked(team), chosen: chosenDials(team), ghosts: ghostsAt(team, station.id) })
+  function renderTable(team, station) {
+    const view = createBoard({ stationId: station.id, budget: budget(), interactive: true, onDial: turn, id: "tableBoard", sticky: true })
+    live = { view, station: station.id }
+    refreshLive(team)
+    return [el("div", { id: "bannerSlot" }), missionCard(station), view.el]
   }
 
-  function renderTune(team) {
-    const view = createBoard({ stationId: station.id, budget: budget(), interactive: true, onDial: (d, o) => turn(currentTeam(), d, o), id: "tuneBoard", sticky: true })
-    const lesson = el("div", { class: "lesson-slot" })
-    tune = { view, lesson }
-    refreshTune(team)
-    return [lesson, el("div", { id: "oneShotSlot" }), view.el, el("div", { id: "tuneActions", class: "actions" })]
+  /* ------------------------------------------------------------ the verdict: the moment the third choice locks */
+
+  const tick = (ok, text) => el("li", { class: ok ? "ok" : "bad" }, `${ok ? "✓" : "✗"} ${text}`)
+
+  /** What would have found more time: the closest better setup, why it matters and how a provider helps. */
+  function foundMore(station, board) {
+    const better = betterSetup(station.id, board.choices, budget())
+    if (!better) return el("section", { class: "verdict-card more", id: "foundMore" }, el("h3", {}, WORDS.foundMore), el("p", { class: "winning", id: "winningSetup" }, WORDS.winningSetup))
+    const first = better.changes[0].decision
+    return el("section", { class: "verdict-card more", id: "foundMore" }, el("h3", {}, WORDS.foundMore),
+      el("ul", { class: "more-list" }, better.changes.map((c) => el("li", {}, el("b", {}, `${c.decision.name}: ${c.to.name}`), ` instead of ${c.from.name}`))),
+      el("p", {}, `That setup finds ${better.board.seconds.toFixed(2)} s per lap: ${better.gain.toFixed(2)} s more than yours.`),
+      el("p", { class: "small" }, el("b", {}, "Why it matters: "), first.why),
+      el("p", { class: "small" }, el("b", {}, `${WORDS.howProviderHelps}: `), first.how))
   }
 
-  /**
-   * The parts of Tune that change with the team's progress: the one-shot banner and the step button.
-   * The banner stays for the whole step (its words change, its height does not), so a lock never
-   * shifts the dials under the team's finger.
-   */
-  function patchTune(team) {
-    const locked = lockedDials(team, station.id).length
-    const plan = hasPlan(team)
-    const mode = plan ? "done" : briefRead(team) ? "warn" : "none"
-    patchSlot(document.getElementById("oneShotSlot"), [mode], () => {
-      if (mode === "none") return null
-      if (mode === "done") return el("div", { class: "state-banner good one-shot-banner", role: "status", id: "oneShotBanner" }, el("b", {}, `🔒 ${WORDS.allLocked}. Go to Pitch and ${WORDS.callArchitect.toLowerCase()}.`))
-      return el("div", { class: "state-banner warn one-shot-banner", role: "status", id: "oneShotBanner" }, el("b", {}, WORDS.oneShot))
+  function renderVerdict(team, station) {
+    live = null
+    const t = tableResult(team, station.id, budget())
+    const board = t.board
+    const tone = fitTone(board.fit, board.status)
+    const actions = el("div", { class: "actions verdict-actions fresh", id: "verdictActions" },
+      el("button", { class: "btn primary big-btn", id: "nextTable", onclick: () => show(null) }, WORDS.nextTable), hintButton(station.id))
+    /* The verdict lands where a finger has just been: its buttons wake up a moment later, so a double tap cannot leave the screen. */
+    setTimeout(() => actions.classList.remove("fresh"), 700)
+    return [el("div", { id: "bannerSlot" }),
+      el("section", { class: `verdict tone-${tone}`, id: "verdict", "data-station": station.id, style: `--table:${station.color}` },
+        el("span", { class: "problem-tag" }, `Result · ${station.name}`),
+        el("div", { class: "verdict-hero" },
+          el("div", { class: "verdict-seconds" }, el("b", { id: "verdictSeconds" }, board.allowed ? `${board.seconds.toFixed(2)} s` : "0.00 s"), el("span", {}, "found per lap")),
+          miniFit(board.fit, { status: board.status, size: 108, title: `FIT ${board.fit}` }),
+          el("div", { class: "verdict-words" }, el("b", { class: "verdict-status", id: "verdictStatus" }, verdictWord(board)), el("p", { id: "verdictHeadline" }, board.outcome))),
+        el("div", { id: "upgradeSlot" }),
+        el("div", { class: "verdict-grid" },
+          el("section", { class: "verdict-card" }, el("h3", {}, "Your targets"),
+            el("ul", { class: "ticks", id: "verdictTargets" },
+              board.targets.map((x) => tick(x.ok, `${x.name}: ${x.display} (target ${x.zone})`)),
+              board.caps.map((c) => tick(c.over <= 0, `${c.id === "power" ? "Power" : c.name}: ${c.display}`)),
+              board.breaches.filter((b) => b.kind === "fia").map((b) => tick(false, b.text)))),
+          el("section", { class: "verdict-card" }, el("h3", {}, "Your three choices"),
+            el("ul", { class: "choices", id: "verdictChoices" }, C.decisionsFor(station.id).map((d) => el("li", {}, `${d.name}: `, el("b", {}, d.options.find((o) => o.id === board.choices[d.id]).name)))),
+            sceneThumb(board))),
+        foundMore(station, board),
+        el("section", { class: "verdict-card principle", id: "principle" }, el("h3", {}, WORDS.principle),
+          el("p", { class: "principle-why" }, station.lesson.why),
+          el("p", { class: "principle-provider" }, station.lesson.provider)),
+        el("section", { class: "verdict-card question", id: "saQuestion" }, el("h3", {}, WORDS.talkItThrough), el("p", {}, station.question)),
+        el("p", { class: "verdict-standing", id: "verdictStanding" }),
+        actions)]
+  }
+
+  /** The parts of the verdict that move after it lands: an upgrade from the SA, and the team's standing. */
+  function patchVerdict(team, station) {
+    const s = standing(team)
+    const t = s.tables[station.id]
+    const slot = document.getElementById("upgradeSlot")
+    const had = slot.dataset.key
+    const rebuilt = patchSlot(slot, JSON.stringify([t.inZone, t.upgrade?.id, Boolean(state.race)]), () => {
+      if (t.upgrade) return el("div", { class: "upgrade-earned", id: "upgradeEarned", role: "status" },
+        el("b", {}, `Upgrade earned: ${C.upgradeLabel(t.upgrade)}`),
+        el("span", {}, `${t.upgrade.text} This table now counts ${t.seconds.toFixed(2)} s per lap.`))
+      if (t.inZone && !state.race) return el("p", { class: "make-your-case", id: "makeYourCase" }, WORDS.makeYourCase)
+      return null
     })
-    patchSlot(document.getElementById("tuneActions"), [plan, locked], () => button(WORDS.goToPitch, () => goTab("pitch"), { kind: plan ? "primary" : "secondary", title: plan ? WORDS.allLocked : WORDS.lockedCount(locked, dialCount) }))
-    refreshTune(team)
-  }
-
-  /* ------------------------------------------------------------ 3 · Pitch */
-
-  const act = (url, body, done) => post(url, body).then((res) => { if (done) toast(done); watcher.refresh(); return res }).catch((err) => { toast(err.message); throw err })
-
-  function pitchStatus(team) {
-    const d = designStatus(state, team, station.id)
-    const nth = d.attempts > 1 ? ` on the ${attemptWord(d.attempts)}` : ""
-    if (d.status === "approved") return stateBanner(`${WORDS.approved} by ${d.review.by}${nth}: ${team.pitch?.[station.id] ?? d.review.points ?? 0} table points.`, "good")
-    if (d.status === "pitching") return el("div", { class: "state-banner good pitch-now", role: "status" }, `${WORDS.pitching}: `, el("b", { id: "stationPitch", "data-ends": d.pitch.endsAt }, clock(d.pitch.endsAt - (Date.now() + offset))), ` · pitch to ${d.pitch.by}`)
-    if (d.status === "waiting") {
-      const q = queueStatus(state, team.id, station.id)
-      return stateBanner(`${WORDS.waitingForArchitect}. ${q?.text || ""}`, q?.free ? "good" : "warn")
-    }
-    return null
-  }
-
-  function renderPitch() {
-    return [el("div", { id: "pitchStatus" }), el("div", { id: "pitchBody" })]
-  }
-
-  function patchPitch(team) {
-    const d = designStatus(state, team, station.id)
-    const q = queueStatus(state, team.id, station.id)
-    patchSlot(document.getElementById("pitchStatus"), JSON.stringify([d.status, d.attempts, d.pitch?.endsAt, q?.position, q?.free, team.pitch?.[station.id]]), () => pitchStatus(team))
-    patchSlot(document.getElementById("pitchBody"), JSON.stringify([d.plan?.id, d.status, d.attempts, Boolean(state.race), d.review?.at, chosenDials(team)]), () => {
-      const nodes = []
-      if (state.race) nodes.push(el("div", { class: "actions" }, el("a", { class: "btn primary", href: `/race.html?team=${encodeURIComponent(team.id)}`, id: "readoutLink", style: "display:inline-flex;align-items:center;text-decoration:none" }, "Open your readout")))
-      if (!d.plan) {
-        const preview = createBoard({ stationId: station.id, budget: budget(), interactive: false, id: "pitchPreview", scene: "still" })
-        preview.update(choicesNow(team), { locked: true, chosen: chosenDials(team), ghosts: ghostsAt(team, station.id) })
-        nodes.push(panel("Your board",
-          stateBanner(`${WORDS.lockedCount(chosenDials(team).length, dialCount)}. Lock all three choices on Tune, then call the Solutions Architect from here.`, "info"),
-          preview.el,
-          el("div", { class: "actions" }, button(WORDS.goToTune, () => goTab("tune"), { kind: "primary" }))))
-        return nodes
-      }
-      if (d.status === "approved") nodes.push(learningCard(station.id, { id: "approvedLesson" }))
-      if (d.status === "locked") nodes.push(el("div", { class: "actions call-sa", id: "callSa" },
-        button(WORDS.callArchitect, () => act(`/api/teams/${team.id}/call`, { station: station.id }, "You are in the queue").catch(() => {}), { kind: "primary", disabled: Boolean(state.race) }),
-        el("p", { class: "small muted" }, `${WORDS.attempt(d.attempts)}. The SA may be busy with another team; you pitch for ${PITCH_SECONDS} seconds.`)))
-      nodes.push(planSheet(team, d.plan, { review: d.review }))
-      return nodes
-    })
+    /* An upgrade that arrives while the team is watching gets a small celebration; one already there on opening does not. */
+    if (rebuilt && t.upgrade && had !== undefined) document.getElementById("upgradeEarned")?.classList.add("celebrate")
+    setText(document.getElementById("verdictStanding"), `P${s.position} of ${s.of} · ${s.seconds.toFixed(2)} s found per lap · ${s.done} of ${state.settings.stations.length} tables done`)
   }
 
   /* ------------------------------------------------------------ render */
@@ -476,33 +449,36 @@ function startTable() {
    * What decides the page's structure; everything else is patched in place, so polling never moves
    * the page. The timer starting, pausing or being reset is not structure: only play closing is.
    */
-  const shapeOf = (team) => JSON.stringify([state.id, team.id, tab, briefRead(team), state.race ? "race" : playOpen(state) ? "open" : "ended", notInPlay(), budget()])
+  function shapeOf(team, station, finished) {
+    return JSON.stringify([state.id, team.id, station?.id || "hub", finished, Boolean(phaseReason()), budget()])
+  }
 
   function render(force) {
     if (!state || !gameClock(state)) return
     renderClock()
     const team = currentTeam()
     if (team) for (const [k, v] of Object.entries(pending)) if (team.choices[k] === v) delete pending[k]
+    if (open && !state.settings.stations.includes(open)) open = null
+    renderHeader(team)
     renderStrip(team)
     if (!team) {
-      tune = null
+      live = null
       if (force) shape = ""
       return renderStepZero()
     }
-    const next = shapeOf(team)
+    const station = open ? C.byId(C.STATIONS, open) : null
+    const finished = station ? lockedDials(team, station.id).length === C.decisionsFor(station.id).length : false
+    const next = shapeOf(team, station, finished)
     if (force || next !== shape || !document.getElementById("view")) {
       shape = next
-      tune = null
-      const view = tab === "brief" ? renderBrief(team) : tab === "pitch" ? renderPitch() : renderTune(team)
-      replaceKeepingScroll(app, el("div", { class: "workspace-single wide" },
-        el("main", {}, el("div", { id: "tabSlot" }), el("div", { id: "bannerSlot" }), el("section", { id: "view", class: `view view-${tab}` }, view))))
+      live = null
+      const view = !station ? renderHub() : finished ? renderVerdict(team, station) : renderTable(team, station)
+      replaceKeepingScroll(app, el("div", { class: "workspace-single wide" }, el("main", { id: "view", class: `view view-${!station ? "hub" : finished ? "verdict" : "table"}` }, view)))
     }
-    const disabled = briefRead(team) ? [] : ["tune", "pitch"]
-    patchSlot(document.getElementById("tabSlot"), [tab, ...disabled], () => tabBar(tab, goTab, { disabled }))
-    const b = banner(team)
-    patchSlot(document.getElementById("bannerSlot"), b ? `${b.className}|${b.textContent}` : "", () => b)
-    if (tab === "tune") patchTune(team)
-    else if (tab === "pitch") patchPitch(team)
-    else tickGate()
+    const reason = phaseReason()
+    patchSlot(document.getElementById("bannerSlot"), reason ? reason[0] : "", () => (reason ? stateBanner(...reason) : null))
+    if (!station) patchHub(team)
+    else if (finished) patchVerdict(team, station)
+    else refreshLive(team)
   }
 }
