@@ -81,14 +81,14 @@ test("the host PIN is hidden from every view: in no file under public/, once in 
 
 test("dead modules are gone", () => {
   const js = readdirSync(new URL("public/js/", root))
-  for (const gone of ["architect.js", "tokenomics.js", "decisioncopy.js", "sim.js", "approval.js", "plan.js", "plandata.js", "summary.js", "demo.js"]) assert.ok(!js.includes(gone), `${gone} should be removed`)
+  for (const gone of ["architect.js", "tokenomics.js", "decisioncopy.js", "sim.js", "approval.js", "plan.js", "plandata.js", "summary.js", "demo.js", "race.js"]) assert.ok(!js.includes(gone), `${gone} should be removed`)
   for (const file of js) for (const [, path] of read(`public/js/${file}`).matchAll(/from "(?:\/js|\.)\/([\w.]+)"/g)) assert.ok(js.includes(path), `${file} imports ${path}, which does not exist`)
 })
 
 test("phases come from the shared state", () => {
   const now = 1_000_000
   const s = { settings: { budget: "standard" }, clock: { status: "open" }, race: null }
-  assert.deepEqual(PHASES.map((p) => p.id), ["open", "play", "paused", "ended", "race", "readout"])
+  assert.deepEqual(PHASES.map((p) => p.id), ["open", "play", "paused", "ended", "race", "finish", "readout"])
   assert.equal(phaseOf(s), "open")
   assert.ok(Number.isNaN(phaseRemainingMs(s, 0, now)), "an open session has no countdown")
   assert.equal(phaseInfo("open").idle, "No timer")
@@ -98,10 +98,28 @@ test("phases come from the shared state", () => {
   assert.equal(phaseOf({ ...s, clock: { status: "paused", remainingMs: 5000 } }), "paused")
   assert.equal(phaseRemainingMs({ ...s, clock: { status: "paused", remainingMs: 5000 } }, 0, now), 5000)
   assert.equal(phaseOf({ ...s, clock: { status: "ended" } }), "ended")
-  assert.equal(phaseOf({ ...s, clock: { status: "ended" }, race: {} }), "race")
-  assert.equal(phaseOf({ ...s, clock: { status: "ended" }, race: {}, readout: { startedAt: now } }), "readout")
+  assert.equal(phaseOf({ ...s, clock: { status: "ended" }, race: { result: null } }), "race", "from the host's start to the classification: the lights and the laps")
+  assert.equal(phaseOf({ ...s, clock: { status: "ended" }, race: { result: {} } }), "finish", "classified: the podium")
+  assert.equal(phaseOf({ ...s, clock: { status: "ended" }, race: { result: {} }, readout: { startedAt: now } }), "readout")
   for (const [clock, open] of [["open", true], ["running", true], ["paused", true], ["ended", false]]) assert.equal(playOpen({ ...s, clock: { status: clock, endsAt: now + 1000 } }), open, `${clock}: tables ${open ? "open" : "locked"}`)
-  assert.equal(playOpen({ ...s, race: {} }), false, "the race locks every table")
+  assert.equal(playOpen({ ...s, race: { result: null } }), false, "the race locks every table")
+})
+
+test("the driver's page: one control, no scrolling or zooming, and the same physics as the server", () => {
+  const page = read("public/drive.html")
+  assert.match(page, /<meta name="viewport" content="[^"]*maximum-scale=1, user-scalable=no/, "the page cannot be pinch-zoomed")
+  assert.ok(page.includes("Hold anywhere to accelerate, release to brake"))
+  const css = read("public/css/app.css")
+  assert.match(css, /\.drive-view \{[^}]*touch-action: none;[^}]*user-select: none;/, "the driving view takes every touch itself")
+  assert.match(css, /body\.driving \{[^}]*overflow: hidden;[^}]*position: fixed;/, "and the page under it cannot scroll")
+  const drive = read("public/js/drive.js")
+  for (const name of ["carSetup", "createCar", "step", "autopilot", "brakeCue"]) assert.match(drive, new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\} from "/js/physics.js"`), `the driver's browser runs the shared ${name}`)
+  assert.ok(/"Space"/.test(drive) && /pointerdown/.test(drive), "hold a finger, or hold Space")
+  for (const type of ["touchmove", "gesturestart", "contextmenu", "selectstart"]) assert.ok(drive.includes(`"${type}"`), `${type} is stopped while driving`)
+  assert.ok(!/WebSocket|EventSource/.test(drive + read("public/js/raceview.js") + read("server.mjs")), "plain HTTP requests only")
+  assert.ok(!/Math\.random/.test(read("public/js/physics.js") + read("public/js/car.js") + read("public/js/raceday.js") + read("public/js/track.js")), "nothing in the race is random")
+  const server = read("server.mjs")
+  assert.match(server, /import \{ buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS, DROP_S \} from "\.\/public\/js\/raceday\.js"/, "the server judges the race with the same modules")
 })
 
 test("no screen marks a setting as right, wrong or in use today, and nothing names the setting of an open dial", () => {
@@ -131,7 +149,8 @@ test("the landing page puts the four tables first with four short how-to lines; 
   for (const file of ["server.mjs", "start.command", "README.md", "HOSTING.md"]) assert.ok(!/\b8090\b/.test(read(file)), `${file} still suggests port 8090`)
   /* The instructions describe the new flow for every role. */
   const ui = read("public/js/ui.js")
-  for (const w of ["mission card", "Each choice locks the moment you tap it", "Next table", "upgrade worth 1–2%", "Add upgrade", "progress grid", "ticker", "What we learned"]) assert.ok(ui.includes(w), `the instructions lack "${w}"`)
+  for (const w of ["mission card", "Each choice locks the moment you tap it", "Next table", "upgrade worth 1–2%", "Add upgrade", "progress grid", "ticker", "What we learned",
+    "Enter the race", "Take the wheel", "hold anywhere on the screen (or hold Space) to accelerate, release to brake", "autopilot", "Start race", "Free seat", "five red lights", "timing tower"]) assert.ok(ui.includes(w), `the instructions lack "${w}"`)
 })
 
 test("every scene label is 8 words or fewer, names its dial and quotes the seconds that dial found", () => {

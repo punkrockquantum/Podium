@@ -740,7 +740,6 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     state.race = { format: RACE_FORMAT, startedBy: by, startsAt: now + START_LEAD_MS, grid: buildGrid(state), result: null }
     state.readout = null
     bump()
-    prepareLines()
     return sendState(res)
   }
 
