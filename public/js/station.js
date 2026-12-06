@@ -410,7 +410,7 @@ function start() {
         el("div", { class: "verdict-grid" },
           el("section", { class: "verdict-card" }, el("h3", {}, "Your targets"),
             el("ul", { class: "ticks", id: "verdictTargets" },
-              board.targets.map((x) => tick(x.ok, `${x.name}: ${x.display} (target ${x.zone})`)),
+              board.targets.map((x) => tick(x.ok, x.kind === "pass" ? `${x.name}: ${x.display}` : `${x.name}: ${x.display} (target ${x.zone})`)),
               board.caps.map((c) => tick(c.over <= 0, `${c.id === "power" ? "Power" : c.name}: ${c.display}`)),
               board.breaches.filter((b) => b.kind === "fia").map((b) => tick(false, b.text)))),
           el("section", { class: "verdict-card" }, el("h3", {}, "Your three choices"),
@@ -440,6 +440,7 @@ function start() {
     })
     /* An upgrade that arrives while the team is watching gets a small celebration; one already there on opening does not. */
     if (rebuilt && t.upgrade && had !== undefined) document.getElementById("upgradeEarned")?.classList.add("celebrate")
+    setText(document.getElementById("verdictSeconds"), `${t.seconds.toFixed(2)} s`)
     setText(document.getElementById("verdictStanding"), `P${s.position} of ${s.of} · ${s.seconds.toFixed(2)} s found per lap · ${s.done} of ${state.settings.stations.length} tables done`)
   }
 

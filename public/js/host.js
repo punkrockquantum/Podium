@@ -1,48 +1,29 @@
+/**
+ * The page behind the host PIN. Signed in without a table it is the host controls: the optional
+ * timer, the race, the progress grid, the teams, the budget level and restart. Signed in with a
+ * table it is that table's Solutions Architect (SA) view: every team that has finished the table,
+ * to validate its choices at a glance and add one upgrade to a design that is in the zone.
+ */
 import * as C from "/js/catalog.js"
-import { boardFor, raceSeconds } from "/js/model.js"
-import { miniFit, learningCard, createBoard } from "/js/board.js"
-import { planSheet, summaryBlock, frozenBoard } from "/js/plan.js"
-import { designSummary } from "/js/summary.js"
-import { designStatus, approvalGrid, lockedDials, ghostsAt, STATUS_LABEL, STATUS_ORDER, PITCH_SECONDS, REJECT_REASON_MAX } from "/js/approval.js"
+import { standings } from "/js/model.js"
+import { miniFit, verdictWord } from "/js/board.js"
 import { phaseOf, phaseInfo, phaseRemainingMs, playOpen } from "/js/session.js"
-import { DEMO_STEPS, buildDemo } from "/js/demo.js"
-import { readoutFor } from "/js/report.js"
-import { readoutCard } from "/js/readoutview.js"
-import { podiumGraphic } from "/js/podium.js"
 import { briefView } from "/js/briefview.js"
-import { el, clock, post, login, logout, session, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, button, teamChip, stateBanner, WORDS, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
+import { el, clock, post, login, logout, session, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, button, teamChip, WORDS, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
 
 installErrorLogging("host")
 
 const app = document.getElementById("app")
-const FEED_POLL_MS = 2000
 let state = null
 let offset = 0
-/** Which screen the page currently shows: login, demo, control, architect or reconnecting. */
+/** Which screen the page currently shows: login, control, architect or reconnecting. */
 let screen = ""
-let presence = { now: Date.now(), presence: {} }
-let demoIndex = null
-/** The host can act as the Solutions Architect (SA) of one table; an SA always reviews the table chosen at login. */
-let hostLeads = null
-let selectedTeam = null
 
 const watcher = watchState((next, off) => {
   state = next
   offset = off
   render()
 })
-
-async function pollPresence() {
-  try {
-    const res = await fetch("/api/presence", { cache: "no-store" })
-    if (res.ok) presence = await res.json()
-  } catch (err) {
-    console.warn("[podium] presence poll failed", err)
-  }
-  render()
-}
-setInterval(pollPresence, FEED_POLL_MS)
-pollPresence()
 
 function toast(text) {
   const node = el("div", { class: "toast" }, text)
@@ -67,21 +48,16 @@ async function act(url, body, done) {
 }
 
 const shortName = (id) => C.byId(C.STATIONS, id)?.name.split(/[ &]/)[0] || id
-const ago = (ms) => (ms < 60_000 ? `${Math.max(0, Math.round(ms / 1000))} s` : `${Math.floor(ms / 60_000)} min`)
-const hhmm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
 const panel = (cls, ...children) => el("div", { class: `panel ${cls || ""}` }, ...children)
-/** A time that keeps ticking in place ("12 s ago", "waiting 40 s") without rebuilding its panel. */
-const ticking = (since, fmt, cls = "") => el("span", { class: `tick ${cls}`, "data-since": since, "data-fmt": fmt }, tickText(since, fmt, Date.now()))
-const tickText = (since, fmt, now) => (fmt === "waiting" ? `waiting ${ago(now - since)}` : `${ago(now - since)} ago`)
 
 /**
  * Rebuild one panel only when its content key changes, and never while the user is typing in it:
- * polls, presence and the clock then leave the page (and its scroll position) exactly where it is.
+ * polls and the clock then leave the page (and its scroll position) exactly where it is.
  */
 function slot(id, key, build) {
   const node = document.getElementById(id)
   if (!node) return
-  if (node.dataset.key && node.contains(document.activeElement) && document.activeElement !== document.body) return
+  if (node.dataset.key && node.contains(document.activeElement) && document.activeElement.matches("input, select, textarea")) return
   patchSlot(node, JSON.stringify(key), build)
 }
 
@@ -105,8 +81,6 @@ function renderLogin() {
     if (asSa && !table.value) return toast("Pick the table you are the Solutions Architect for")
     try {
       await login(input.value, asSa ? table.value : "", asSa ? name.value : "")
-      selectedTeam = null
-      hostLeads = null
       render(true)
     } catch (err) {
       input.value = ""
@@ -121,7 +95,7 @@ function renderLogin() {
     el("button", { class: "btn primary", onclick: () => signIn(false), id: "loginGo" }, "Open host controls"),
     el("div", { class: "sa-login" },
       el("h3", {}, "Solutions Architects"),
-      el("p", { class: "small muted" }, "Enter the host PIN above, pick your table and open its pitch queue. You only see your table."),
+      el("p", { class: "small muted" }, "On your own phone or laptop: enter the host PIN above, pick your table and open it. You see the teams that have finished your table."),
       table, name,
       el("button", { class: "btn", onclick: () => signIn(true), id: "saLoginGo" }, "Open my table")),
     instructionsButton("host")))
@@ -130,20 +104,20 @@ function renderLogin() {
 /* ------------------------------------------------------------ timer, race, teams and budget */
 
 function phaseClock(s) {
-  const ms = phaseRemainingMs(s, s.demo ? 0 : offset)
+  const ms = phaseRemainingMs(s, offset)
   return Number.isFinite(ms) ? clock(ms) : phaseInfo(phaseOf(s)).idle
 }
 
 const TIMER_LINES = {
   open: "No timer is running: play is open and nothing expires. Start one only if you want a countdown.",
-  play: "Tables lock when the timer reaches zero. A board locked before then can still be pitched and approved.",
+  play: "Tables lock when the timer reaches zero. A table that is not finished by then stays on the standard setup.",
   paused: "The timer is paused. Tables stay open.",
   ended: "Time is up: every table is locked. Start the timer, add minutes or reset it to reopen play.",
   race: "The race has run. Clear the race to reopen play and use the timer again.",
   readout: "The race has run. Clear the race to reopen play and use the timer again.",
 }
 
-/** The optional timer: start it (35 minutes unless changed), pause or resume, add or remove minutes, or reset to no timer. */
+/** The optional timer: start it (40 minutes unless changed), pause or resume, add or remove minutes, or reset to no timer. */
 function renderTimer() {
   const phase = phaseOf(state)
   const timerAct = (body, done) => act("/api/host/timer", body, done)
@@ -173,14 +147,13 @@ function renderRace() {
   const s = state
   if (!s.race) {
     const none = !s.teams.length
-    const seed = el("input", { type: "text", placeholder: "Seed (optional)", maxlength: 64, id: "raceSeed" })
     const go = async () => {
-      const ask = playOpen(state) ? "Run the race now? Play ends for every table, and tables not approved race on the customer's existing setup." : "Run the race? Tables not approved race on the customer's existing setup."
-      if (await confirmDialog(ask, WORDS.runRace)) act("/api/host/race", { seed: seed.value }, "Lights out!")
+      const ask = playOpen(state) ? "Run the race now? Play ends for every table, and a table that is not finished races on the standard setup." : "Run the race? A table that is not finished races on the standard setup."
+      if (await confirmDialog(ask, WORDS.runRace)) act("/api/host/race", {}, "Lights out!")
     }
     return panel("race-panel", el("h2", {}, "Race"),
       el("p", { class: "muted small" }, none ? "The race needs at least one team. Teams add themselves on the table iPads." : "Run it whenever the room is ready, with or without a timer. Running the race ends play; the projector shows it in 30 seconds."),
-      el("div", { class: "row" }, el("button", { class: "btn primary", id: "hostRunRace", disabled: none, onclick: go }, WORDS.runRace), seed))
+      el("div", { class: "row" }, el("button", { class: "btn primary", id: "hostRunRace", disabled: none, onclick: go }, WORDS.runRace)))
   }
   const r = s.race.result
   const readouts = phaseOf(s) === "readout"
@@ -188,7 +161,7 @@ function renderRace() {
     el("div", { class: "row" },
       readouts ? null : el("button", { class: "btn go", id: "showReadouts", onclick: () => act("/api/host/readout", {}, "Readouts on the projector") }, "Show readouts"),
       el("button", { class: "btn danger", id: "clearRace", onclick: async () => (await confirmDialog("Clear the race? Its result is discarded and play reopens with no timer.", "Clear the race")) && act("/api/host/unrace", {}, "Race cleared: play is open") }, "Clear the race")),
-    el("p", { class: "small muted" }, "Each team's readout opens on one screen, ready for a screenshot. Show readouts makes the projector cycle through them."),
+    el("p", { class: "small muted" }, "Each team's readout opens on one screen, ready for a screenshot. Show readouts makes the projector cycle through them, then What we learned."),
     el("div", { class: "readout-links", id: "readoutLinks" }, r.standings.map((row, i) => {
       const t = s.teams.find((x) => x.id === row.id)
       return el("a", { class: "readout-link", href: `/race.html?team=${encodeURIComponent(row.id)}`, target: "_blank", style: `--c:${row.color}` }, el("b", {}, `${i + 1}. ${t?.name || row.name}`), el("span", { class: "small muted" }, `P${r.results.find((x) => x.id === row.id)?.position} in the race · ${row.score} pts`))
@@ -206,7 +179,7 @@ function renderTeams() {
       act("/api/host/team", { team: t.id, action: "rename", name: name.value }, "Team renamed")
     }
     name.addEventListener("keydown", (e) => e.key === "Enter" && rename())
-    const remove = async () => (await confirmDialog(`Remove ${t.name}? Its choices, plans and approvals are deleted.`, "Remove")) && act("/api/host/team", { team: t.id, action: "remove" }, `${t.name} removed`)
+    const remove = async () => (await confirmDialog(`Remove ${t.name}? Its choices, results and upgrades are deleted.`, "Remove")) && act("/api/host/team", { team: t.id, action: "remove" }, `${t.name} removed`)
     return el("tr", { "data-team-row": t.id }, el("td", {}, el("i", { class: "swatch", style: `background:${t.color}` })), el("td", {}, name),
       el("td", { class: "team-admin-actions" }, button("Rename", rename, { small: true, disabled: raced }), button("Remove", remove, { small: true, kind: "danger", disabled: raced })))
   })
@@ -215,120 +188,77 @@ function renderTeams() {
     rows.length ? el("table", { class: "grid setup-grid team-admin", id: "teamAdmin" }, el("tbody", {}, rows)) : el("p", { class: "muted", id: "noTeamsYet" }, "No teams yet."))
 }
 
-/** One budget level for the whole session: it moves every table's cap lines. */
-function budgetSelect(value, onChange, id) {
-  const select = el("select", { class: "field", id, "aria-label": "Budget level" }, C.BUDGET_LEVELS.map((b) => el("option", { value: b.id, selected: b.id === value }, `${b.name} budget`)))
-  select.addEventListener("change", () => onChange(select.value))
-  return select
-}
-
 /** True once any dial is locked (or the race has run): the budget level is then fixed, so every board is scored on the same caps. */
-const budgetFixed = (s) => Boolean(s.race) || s.teams.some((t) => [t.choices, t.plans, t.reviews].some((x) => x && Object.keys(x).length))
+const budgetFixed = (s) => Boolean(s.race) || s.teams.some((t) => Object.keys(t.choices || {}).length)
 
+/** One budget level for the whole session: it moves every table's cap lines. */
 function renderBudget() {
   const level = state.settings.budget || C.DEFAULT_BUDGET
   const fixed = budgetFixed(state)
-  const select = budgetSelect(level, (v) => act("/api/host/budget", { budget: v }, `${C.budgetFor(v).name} budget`), "budgetLevel")
-  select.disabled = fixed
+  const select = el("select", { class: "field", id: "budgetLevel", "aria-label": "Budget level", disabled: fixed }, C.BUDGET_LEVELS.map((b) => el("option", { value: b.id, selected: b.id === level }, `${b.name} budget`)))
+  select.addEventListener("change", () => act("/api/host/budget", { budget: select.value }, `${C.budgetFor(select.value).name} budget`))
   return panel("", el("h2", {}, "Budget level"),
     el("div", { class: "row" }, select),
     el("p", { class: "small muted", id: "budgetNote" }, fixed ? `Fixed at ${C.budgetFor(level).name}: a dial has been locked, so every board is scored on the same caps. Restart the experience to change it.` : `${C.budgetFor(level).line} Standard needs no action; change it before the first dial is locked.`))
 }
 
-/* ------------------------------------------------------------ approvals, feed and queues */
+/* ------------------------------------------------------------ upgrades: the SA's reward for a well-argued, in-zone design */
 
-/** The board a cell shows: the locked plan if there is one, otherwise the live draft. */
-function cellBoard(s, team, id, d) {
-  if (d.plan) {
-    const seconds = Number.isFinite(d.plan.board?.seconds) ? d.plan.board.seconds : boardFor(id, d.plan.choices, d.plan.budget).seconds
-    return { fit: d.plan.fit, status: d.plan.status, seconds }
+/** The table's upgrades, one tap each. The server checks the rest: finished, in the zone, not upgraded yet. */
+function upgradeDialog(team, stationId, by) {
+  const station = C.byId(C.STATIONS, stationId)
+  const close = () => document.getElementById("upgradeDialog")?.remove()
+  close()
+  const add = (u) => {
+    close()
+    act("/api/architect/upgrade", { station: stationId, team: team.id, upgrade: u.id, by }, `${team.name}: ${C.upgradeLabel(u)}`)
   }
-  if (d.status === "none" || d.status === "rejected") return null
-  const b = boardFor(id, team.choices, s.settings.budget)
-  return { fit: b.fit, status: b.status, seconds: b.seconds }
+  document.body.append(el("div", { class: "drawer-back", id: "upgradeDialog", onclick: (e) => e.target.id === "upgradeDialog" && close() },
+    el("div", { class: "drawer confirm upgrade-dialog", role: "dialog", "aria-modal": "true" },
+      el("h2", {}, `${WORDS.addUpgrade}: ${team.name}`),
+      el("p", { class: "small muted" }, `${station.name}. One upgrade per team per table: it cannot be changed or removed. Tap one to add it.`),
+      C.upgradesFor(stationId).map((u) => el("button", { class: "upgrade-option", "data-upgrade": u.id, onclick: () => add(u) },
+        el("b", {}, `+${u.gain.toFixed(1)}% · ${u.name}`), el("span", {}, u.text), el("small", {}, `Adds ${C.upgradeSeconds(u.gain).toFixed(2)} s per lap to this table`))),
+      el("button", { class: "btn", id: "upgradeCancel", onclick: close }, "Cancel"))))
 }
 
-function fitCell(s, team, id, d) {
-  const b = cellBoard(s, team, id, d)
-  return el("div", { class: "fit-cell", "data-cell": `${team.id}-${id}` },
-    miniFit(b ? b.fit : NaN, { status: b?.status, grey: d.status !== "approved", title: b ? `FIT ${b.fit}` : "Not started" }),
-    el("span", { class: `cell-sec${d.status === "approved" ? " on" : ""}` }, b ? `${b.seconds.toFixed(2)} s` : "—"),
-    el("span", { class: `status-pill st-${d.status}`, title: d.label }, STATUS_LABEL[d.status]),
-    d.attempts ? el("span", { class: "attempt-tag", "data-attempt": d.attempts }, WORDS.attempt(d.attempts)) : null)
+/** Why a finished table is not in the zone, in a few words: the breach, or the targets it missed. */
+function whyNot(t) {
+  if (!t.board.allowed) return t.board.breaches.map((b) => (b.kind === "fia" ? `Breaks FIA ${b.rule}` : b.title)).join(" · ")
+  return t.board.targets.filter((x) => !x.ok).map((x) => `${x.name}: ${x.display} (target ${x.zone})`).join(" · ")
 }
 
-/** What the approvals grid shows, for its content key: statuses, attempts, FIT and seconds. */
-function approvalsKey(s) {
-  const grid = approvalGrid(s)
-  return grid.rows.map((row) => [row.team.id, row.team.name, ...grid.stations.map((id) => {
-    const d = row.cells[id]
-    const b = cellBoard(s, row.team, id, d)
-    return [d.status, d.attempts, d.plan?.id, b?.fit, b?.seconds]
-  })])
+/* ------------------------------------------------------------ the progress grid */
+
+const cellKey = (t) => [t.locked, t.finished, t.state, t.fit, t.seconds, t.upgrade?.id]
+
+function progressCell(row, t, raced) {
+  const title = !t.finished ? (t.locked ? `${t.locked} of ${t.of} locked` : WORDS.notStarted) : `FIT ${t.fit}`
+  return el("div", { class: `fit-cell${t.finished ? " done" : ""}`, "data-cell": `${row.team.id}-${t.station}` },
+    miniFit(t.finished ? t.fit : NaN, { status: t.state, grey: !t.finished, title }),
+    el("div", { class: "cell-words" },
+      el("b", { class: "cell-status" }, !t.finished ? (t.locked ? `${t.locked} of ${t.of}` : WORDS.notStarted) : t.board.allowed ? `${t.seconds.toFixed(2)} s` : WORDS.notAllowed),
+      t.finished ? el("span", { class: "small muted" }, `${WORDS.done} · ${verdictWord(t.board)}`) : null,
+      t.upgrade ? el("span", { class: "upgrade-tag" }, C.upgradeLabel(t.upgrade)) : null,
+      t.inZone && !t.upgrade && !raced ? el("button", { class: "btn small-btn upgrade-btn", "data-upgrade-for": `${row.team.id}-${t.station}`, onclick: () => upgradeDialog(row.team, t.station, "Host") }, WORDS.addUpgrade) : null))
 }
 
-function renderApprovals(s) {
-  if (!s.teams.length) return panel("wide", el("h2", {}, "Approvals"), el("p", { class: "muted", id: "noApprovals" }, "No teams yet. Teams add themselves on the table iPads and appear here as they join."))
-  const grid = approvalGrid(s)
-  const head = el("tr", {}, el("th", {}, "Team"), ...grid.stations.map((id) => el("th", {}, shortName(id))), el("th", {}, "Approved"), el("th", {}, WORDS.secondsFound))
-  const rows = grid.rows.map((row) => el("tr", {},
+function renderProgress(s) {
+  if (!s.teams.length) return panel("wide", el("h2", {}, "Progress"), el("p", { class: "muted", id: "noProgress" }, "No teams yet. Teams add themselves on the table iPads and appear here as they join."))
+  const rows = standings(s)
+  const ids = s.settings.stations
+  const raced = Boolean(s.race)
+  const head = el("tr", {}, el("th", {}, "Pos"), el("th", {}, "Team"), ...ids.map((id) => el("th", {}, shortName(id))), el("th", {}, "Tables"), el("th", {}, WORDS.secondsFound))
+  const body = rows.map((row) => el("tr", { "data-team": row.team.id },
+    el("td", {}, el("b", {}, `P${row.position}`)),
     el("td", { class: "team-cell" }, el("i", { class: "swatch", style: `background:${row.team.color}` }), el("b", {}, row.team.name)),
-    ...grid.stations.map((id) => el("td", {}, fitCell(s, row.team, id, row.cells[id]))),
-    el("td", {}, el("b", {}, `${row.approved}/${grid.stations.length}`)),
-    el("td", { class: "team-seconds", "data-team": row.team.id }, el("b", {}, `${raceSeconds(row.team, s.settings.budget, grid.stations).toFixed(2)} s`))))
-  const counts = STATUS_ORDER.filter((st) => grid.counts[st]).map((st) => el("span", { class: `status-pill st-${st}` }, `${STATUS_LABEL[st]} ${grid.counts[st]}`))
-  return panel("wide", el("h2", {}, "Approvals"),
-    el("p", { class: "small muted" }, `Each cell shows the board's seconds found per lap, FIT (grey until approved) and which attempt the team is on. ${WORDS.secondsFound} adds up approved tables only: that is what the race uses; the rest race on ${WORDS.todaySetup.toLowerCase()}. ${grid.counts.approved} of ${grid.total} approved · ${C.budgetFor(s.settings.budget).name} budget.`),
-    el("div", { class: "row", id: "approvalCounts" }, counts),
-    el("div", { class: "table-scroll", id: "approvalsGrid" }, el("table", { class: "grid approvals" }, el("thead", {}, head), el("tbody", {}, rows))))
-}
-
-/** One team's row of the live feed, minus the ticking "seen" time. */
-function feedRow(s, pres, t) {
-  const p = pres.presence?.[t.id]
-  const seat = Object.entries(s.tables || {}).find(([, x]) => x.team === t.id)
-  const where = p ? `${shortName(p.station)} · ${p.step}` : seat ? shortName(seat[0]) : "—"
-  const queued = Object.entries(s.queues || {}).filter(([, list]) => list.some((e) => e.team === t.id)).map(([id]) => shortName(id))
-  const sims = Object.entries(t.sims || {}).filter(([, r]) => Number.isFinite(r.lastFit)).sort((a, b) => b[1].lastAt - a[1].lastAt)[0]
-  const latest = sims ? `${Number.isFinite(sims[1].lastSeconds) ? `${sims[1].lastSeconds.toFixed(2)} s · ` : ""}FIT ${sims[1].lastFit}${sims[1].inZone ? " ✓" : ""} ${shortName(sims[0])}` : "—"
-  return { where, latest, queued: queued.length ? queued.join(", ") : "—", seenAt: p?.at || null }
-}
-
-const feedKey = (s, pres) => s.teams.map((t) => {
-  const r = feedRow(s, pres, t)
-  return [t.id, t.name, r.where, r.latest, r.queued, r.seenAt == null ? null : true]
-})
-
-function renderFeed(s, pres) {
-  const rows = s.teams.map((t) => {
-    const r = feedRow(s, pres, t)
-    return el("tr", {},
-      el("td", { class: "team-cell" }, el("i", { class: "swatch", style: `background:${t.color}` }), el("b", {}, t.name)),
-      el("td", { class: "small" }, r.where),
-      el("td", { class: "small" }, r.latest),
-      el("td", { class: "small" }, r.queued),
-      el("td", { class: "small" }, r.seenAt == null ? el("span", { class: "muted" }, "—") : ticking(r.seenAt, "ago", "seen")))
-  })
-  return panel("", el("h2", {}, "Live feed"),
-    el("div", { class: "table-scroll" }, el("table", { class: "grid feed" }, el("thead", {}, el("tr", {}, ["Team", "Now", "Latest board", "Queued", "Seen"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))))
-}
-
-function renderQueues(s) {
-  const tables = s.settings.stations.map((id) => {
-    const list = s.queues?.[id] || []
-    const arch = s.architects?.[id]
-    const q = (action, team) => act("/api/host/queue", { station: id, action, team })
-    return el("div", { class: "queue-table" },
-      el("h3", {}, `${C.byId(C.STATIONS, id).name} `, el("span", { class: arch?.available ? "done small" : "muted small" }, arch?.available ? "· Available" : arch ? "· Busy" : `· No ${WORDS.sa} signed in`),
-        s.pitches?.[id] ? el("span", { class: "small warn-text" }, ` · pitching: ${s.teams.find((x) => x.id === s.pitches[id].team)?.name || ""}`) : null,
-        button(`Act as ${WORDS.sa}`, () => { hostLeads = id; selectedTeam = null; render(true) }, { small: true })),
-      list.length ? el("div", { class: "queue-list" }, list.map((entry, i) => {
-        const t = s.teams.find((x) => x.id === entry.team)
-        return el("div", { class: "q" }, el("b", {}, `${i + 1}.`), el("span", { style: `color:${t?.color};font-weight:800` }, t?.name || entry.team), el("span", { class: "muted small" }, `since ${hhmm(entry.at)}`),
-          button("↑", () => q("up", entry.team), { small: true, disabled: i === 0 }), button("↓", () => q("down", entry.team), { small: true, disabled: i === list.length - 1 }), button("Remove", () => q("remove", entry.team), { small: true, kind: "danger" }))
-      })) : el("div", { class: "muted small" }, "No queue"))
-  })
-  return panel("", el("h2", {}, "Pitch queues"), ...tables)
+    ...ids.map((id) => el("td", {}, progressCell(row, row.tables[id], raced))),
+    el("td", {}, el("b", {}, `${row.done}/${ids.length}`)),
+    el("td", { class: "team-seconds", "data-team": row.team.id }, el("b", {}, `${row.seconds.toFixed(2)} s`))))
+  const done = rows.reduce((sum, r) => sum + r.done, 0)
+  return panel("wide", el("h2", {}, "Progress"),
+    el("p", { class: "small muted" }, `A table counts the moment its third choice locks. ${done} of ${rows.length * ids.length} tables done · ${C.budgetFor(s.settings.budget).name} budget. ${WORDS.addUpgrade} appears on a table that is in the zone: use it when a team has argued its case to a Solutions Architect.`),
+    el("div", { class: "table-scroll", id: "progressGrid" }, el("table", { class: "grid progress" }, el("thead", {}, head), el("tbody", {}, body))))
 }
 
 function renderLinks() {
@@ -338,13 +268,12 @@ function renderLinks() {
 
 function toolbar() {
   return panel("row wide", instructionsButton("host"),
-    button("Demo mode", () => { demoIndex = 0; render(true) }, { small: true }),
     el("button", { class: "btn danger small-btn", id: "restartExperience", onclick: restartExperience }, "Restart the experience"),
     button("Log out", () => { logout(); render(true) }, { small: true }),
-    el("span", { class: "muted small" }, `${state.teams.length} team${state.teams.length === 1 ? "" : "s"} · ${DEMO_STEPS.length}-step demo`))
+    el("span", { class: "muted small" }, `${state.teams.length} team${state.teams.length === 1 ? "" : "s"}`))
 }
 
-const CONTROL_SLOTS = ["toolbarSlot", "timerSlot", "raceSlot", "approvalsSlot", "queuesSlot", "feedSlot", "teamsSlot", "budgetSlot", "linksSlot"]
+const CONTROL_SLOTS = ["toolbarSlot", "timerSlot", "raceSlot", "progressSlot", "teamsSlot", "budgetSlot", "linksSlot"]
 
 /** The host controls: one slot per panel, each rebuilt only when what it shows changes. Nothing here needs setting up first. */
 function renderControl(force) {
@@ -358,9 +287,7 @@ function renderControl(force) {
   slot("toolbarSlot", [s.teams.length], toolbar)
   slot("timerSlot", [phaseOf(s)], renderTimer)
   slot("raceSlot", [phaseOf(s), s.race?.seed, has, s.race ? teamNames : null], renderRace)
-  slot("approvalsSlot", [approvalsKey(s), s.settings.budget, s.settings.stations], () => renderApprovals(s))
-  slot("queuesSlot", [s.queues, s.architects, s.pitches, s.settings.stations, teamNames], () => renderQueues(s))
-  slot("feedSlot", has ? feedKey(s, presence) : null, () => (has ? renderFeed(s, presence) : null))
+  slot("progressSlot", [standings(s).map((row) => [row.team.id, row.team.name, row.position, row.seconds, ...Object.values(row.tables).map(cellKey)]), s.settings.budget, Boolean(s.race)], () => renderProgress(s))
   slot("teamsSlot", [teamNames, Boolean(s.race)], renderTeams)
   slot("budgetSlot", [s.settings.budget, budgetFixed(s)], renderBudget)
   slot("linksSlot", [s.settings.stations], renderLinks)
@@ -368,167 +295,60 @@ function renderControl(force) {
 
 /* ------------------------------------------------------------ Solutions Architect */
 
-/** One table's SA view: the queue, the design as the team locked it, the brief and the 30-second pitch. Available is a courtesy to the teams, not a step. */
+/** One team's finished table as the SA validates it: the three choices, FIT, seconds, in the zone or why not, and the upgrade. */
+function architectCard(row, t, station, by, raced) {
+  const tone = t.inZone ? "zone" : t.board.allowed ? "off" : "bad"
+  return el("div", { class: `sa-card tone-${tone}`, "data-team": row.team.id },
+    el("div", { class: "sa-card-head" }, teamChip(row.team), miniFit(t.fit, { status: t.state, size: 44, title: `FIT ${t.fit}` }),
+      el("div", { class: "sa-card-result" }, el("b", {}, t.board.allowed ? `${t.seconds.toFixed(2)} s` : "0.00 s"), el("span", { class: `sa-status ${tone}` }, verdictWord(t.board)))),
+    el("ul", { class: "sa-choices" }, C.decisionsFor(station.id).map((d) => el("li", {}, `${d.name}: `, el("b", {}, d.options.find((o) => o.id === t.board.choices[d.id]).name)))),
+    t.upgrade ? el("p", { class: "upgrade-tag" }, C.upgradeLabel(t.upgrade))
+      : t.inZone ? (raced ? null : el("button", { class: "btn go", "data-upgrade-for": row.team.id, onclick: () => upgradeDialog(row.team, station.id, by) }, WORDS.addUpgrade))
+        : el("p", { class: "sa-why" }, `Not in the zone, so no upgrade: ${whyNot(t)}`))
+}
+
+/** One table's SA view: the teams that have finished it, the teams still playing, and the table's question and brief. */
 function renderArchitect(stationId, force) {
   const s = state
   const station = C.byId(C.STATIONS, stationId)
   const me = session()
-  const by = me.role === "architect" ? me.name || station.architect : "Host"
-  const arch = s.architects?.[stationId] || { available: false }
-  const pitch = s.pitches?.[stationId] || null
-  const now = Date.now() + offset
-  const queue = s.queues?.[stationId] || []
-  const byId = (id) => s.teams.find((t) => t.id === id)
-  if (!selectedTeam || !byId(selectedTeam)) selectedTeam = pitch?.team || queue[0]?.team || null
-  const go = (url, body, done) => act(url, { station: stationId, by, ...body }, done)
-
+  const by = me.name || station.architect
   if (force || screen !== `architect:${stationId}` || !document.getElementById("architectView")) {
     screen = `architect:${stationId}`
-    replaceKeepingScroll(app, el("div", { class: "host-grid architect-grid", id: "architectView" }, ["saHead", "saPitch", "saDetail", "saQueue", "saTeams", "saBrief"].map((id) => el("div", { id, class: "slot" }))))
+    replaceKeepingScroll(app, el("div", { class: "sa-view", id: "architectView" }, ["saHead", "saFinished", "saPlaying", "saBrief"].map((id) => el("div", { id, class: "slot" }))))
   }
+  const rows = standings(s).map((row) => ({ row, t: row.tables[stationId] }))
+  const finished = rows.filter((x) => x.t.finished).sort((a, b) => (s.teams.find((t) => t.id === b.row.team.id).finished?.[stationId]?.at || 0) - (s.teams.find((t) => t.id === a.row.team.id).finished?.[stationId]?.at || 0))
+  const playing = rows.filter((x) => !x.t.finished)
+  const raced = Boolean(s.race)
 
-  slot("saHead", [stationId, arch.available, Boolean(pitch), by], () => panel("wide architect-head",
+  slot("saHead", [stationId, by], () => panel("sa-head",
     el("div", { class: "row" },
-      el("h2", { style: `color:${station.color};margin:0` }, `${station.name} · ${station.architect}`),
-      el("span", { class: "muted" }, me.role === "architect" ? `Signed in as ${by}` : `Host acting as ${WORDS.solutionsArchitect}`),
+      el("h2", { style: `color:${station.color};margin:0` }, station.name),
       el("span", { style: "flex:1" }),
-      el("button", { class: `btn ${arch.available ? "go" : ""}`, id: "availabilityToggle", disabled: Boolean(pitch), onclick: () => go("/api/architect/availability", { available: !arch.available }, arch.available ? "You are Busy" : "You are Available") }, arch.available ? "Available" : "Busy"),
       instructionsButton("architect"),
-      me.role === "host" ? button("Back to host controls", () => { hostLeads = null; render(true) }, { small: true }) : button("Log out", () => { logout(); render(true) }, { small: true }))))
+      button("Log out", () => { logout(); render(true) }, { small: true })),
+    el("p", { class: "small muted" }, `Signed in as ${by}. A table counts the moment its third choice locks: nothing waits for you.`),
+    el("p", { class: "sa-ask" }, el("b", {}, "Ask the team: "), station.question)))
 
-  slot("saPitch", [pitch?.team, pitch?.startedAt, pitch?.attempt], () => {
-    if (!pitch) return null
-    const t = byId(pitch.team)
-    const secs = Math.ceil((pitch.endsAt - now) / 1000)
-    const reason = el("input", { type: "text", id: "rejectReason", maxlength: REJECT_REASON_MAX, placeholder: "Short reason the team will see" })
-    return panel("wide pitch-live",
-      el("div", { class: "row" }, el("h2", { style: "margin:0" }, `${WORDS.pitching}: `, teamChip(t)), el("span", { class: "status-pill st-pitching" }, WORDS.attempt(pitch.attempt || 1)), el("span", { style: "flex:1" }),
-        el("div", { class: `pitch-timer${secs <= 0 ? " over" : ""}`, id: "pitchTimer", "data-ends": pitch.endsAt }, clock(pitch.endsAt - now))),
-      el("div", { class: `decide-prompt${secs <= 0 ? " show" : ""}`, id: "decidePrompt" }, "Time is up: approve the design or reject it with a reason."),
-      el("div", { class: "row" },
-        el("button", { class: "btn go", id: "approveBtn", onclick: () => go("/api/architect/decide", { team: t.id, decision: "approve" }, `${t.name}: ${WORDS.approved}`) }, WORDS.approve),
-        reason,
-        el("button", { class: "btn danger", id: "rejectBtn", onclick: () => go("/api/architect/decide", { team: t.id, decision: "reject", reason: reason.value }, `${t.name}: rejected`) }, WORDS.reject),
-        button("Cancel pitch", () => go("/api/architect/pitch", { action: "cancel" }, "Pitch cancelled"), { small: true })))
-  })
+  slot("saFinished", [finished.map((x) => [x.row.team.id, x.row.team.name, x.row.team.color, cellKey(x.t)]), raced], () => panel("",
+    el("h2", {}, `Finished here · ${finished.length}`),
+    finished.length ? el("div", { class: "sa-cards", id: "saCards" }, finished.map((x) => architectCard(x.row, x.t, station, by, raced)))
+      : el("p", { class: "muted", id: "saNone" }, "No team has finished this table yet. Teams appear here the moment their third choice locks.")))
 
-  const startButton = (t) => {
-    const d = designStatus(s, t, stationId)
-    const can = !pitch && Boolean(d.plan) && d.status !== "approved"
-    const why = !d.plan ? "Not all three choices are locked" : d.status === "approved" ? "Already approved" : pitch ? "A pitch is running" : `${PITCH_SECONDS}-second pitch`
-    return el("button", { class: "btn primary small-btn", disabled: !can, title: why, "data-start": t.id, onclick: () => go("/api/architect/pitch", { action: "start", team: t.id }, `${t.name}: pitch started`) }, WORDS.startPitch)
-  }
+  slot("saPlaying", [playing.map((x) => [x.row.team.id, x.row.team.name, x.row.team.color, x.t.locked])], () => (playing.length ? panel("",
+    el("h2", {}, "Not finished here"),
+    el("div", { class: "sa-playing" }, playing.map((x) => el("span", { class: "team-chip" }, el("i", { style: `background:${x.row.team.color}` }), x.row.team.name, el("small", {}, x.t.locked ? ` ${x.t.locked} of ${x.t.of}` : " not started"))))) : null))
 
-  slot("saQueue", [queue.map((e) => [e.team, e.at]), selectedTeam, arch.available, Boolean(pitch), queue.map((e) => designStatus(s, byId(e.team), stationId).status)], () => panel("", el("h2", {}, "Pitch queue"),
-    queue.length ? el("div", { class: "queue-list", id: "architectQueue" }, queue.map((entry, i) => {
-      const t = byId(entry.team)
-      if (!t) return null
-      const d = designStatus(s, t, stationId)
-      return el("div", { class: `q${selectedTeam === t.id ? " selected" : ""}` }, el("b", {}, `${i + 1}.`), teamChip(t), el("span", { class: "muted small" }, WORDS.attempt(d.attempts)), ticking(entry.at, "waiting", "muted small"),
-        button("Review", () => { selectedTeam = t.id; render(true) }, { small: true }), startButton(t))
-    })) : el("p", { class: "muted" }, `Nobody is queued. Teams join with ${WORDS.callArchitect} once their three choices are locked.`)))
-
-  slot("saTeams", [selectedTeam, s.teams.map((t) => { const d = designStatus(s, t, stationId); return [t.id, t.name, d.status, d.attempts, d.label] })], () => panel("", el("h2", {}, "Every team at this table"),
-    el("table", { class: "grid" }, el("tbody", {}, s.teams.map((t) => {
-      const d = designStatus(s, t, stationId)
-      return el("tr", { class: selectedTeam === t.id ? "selected" : "" }, el("td", {}, teamChip(t)), el("td", {}, el("span", { class: `status-pill st-${d.status}` }, d.label), d.attempts ? el("span", { class: "attempt-tag" }, WORDS.attempt(d.attempts)) : null), el("td", {}, button("Review", () => { selectedTeam = t.id; render(true) }, { small: true })))
-    })))))
-
-  const sel = byId(selectedTeam)
-  const selStatus = sel ? designStatus(s, sel, stationId) : null
-  slot("saDetail", [selectedTeam, selStatus?.status, selStatus?.plan?.id, selStatus?.attempts, selStatus?.review?.at, sel?.choices, s.settings.budget, arch.available, Boolean(pitch)], () => {
-    const t = sel
-    if (!t) return panel("wide", el("p", { class: "muted" }, "Pick a team to read its design."))
-    const d = selStatus
-    const choices = d.plan ? d.plan.choices : t.choices
-    const draft = (() => {
-      if (d.plan) return null
-      const view = createBoard({ stationId, budget: s.settings.budget, interactive: false, id: "architectBoard" })
-      view.update(choices, { locked: true, chosen: lockedDials(t, stationId), ghosts: ghostsAt(t, stationId) })
-      return view.el
-    })()
-    return panel("wide architect-summary",
-      el("div", { class: "row" }, el("h2", { style: "margin:0" }, teamChip(t)), el("span", { class: `status-pill st-${d.status}` }, d.label), d.attempts ? el("span", { class: "status-pill" }, WORDS.attempt(d.attempts)) : null,
-        el("span", { style: "flex:1" }), d.plan ? el("span", { class: "small muted" }, `Plan ${d.plan.id}`) : null, startButton(t)),
-      !d.plan ? el("p", { class: "small warn-text" }, d.status === "rejected" || d.status === "adjusting" ? `Rejected: the team is adjusting (${WORDS.lockedCount(lockedDials(t, stationId).length)}). Dashed settings are what they locked last time.` : `Not all three choices are locked yet (${WORDS.lockedCount(lockedDials(t, stationId).length)}): this is their board so far.`) : null,
-      d.plan ? frozenBoard(d.plan, { id: "architectBoard", scene: "live" }) : draft,
-      summaryBlock(designSummary(choices, stationId, d.plan?.budget || s.settings.budget)),
-      d.review ? el("p", { class: "small muted" }, d.review.status === "approved" ? `Approved by ${d.review.by} at ${hhmm(d.review.at)} (${WORDS.attempt(d.review.attempt || 1).toLowerCase()}).` : `Rejected by ${d.review.by} at ${hhmm(d.review.at)}${d.review.reason ? `: "${d.review.reason}"` : ""} (${WORDS.attempt(d.review.attempt || 1).toLowerCase()}).`) : null)
-  })
-
-  slot("saBrief", [stationId], () => panel("wide sa-brief", el("details", {}, el("summary", {}, `The ${station.name} brief the teams read`), briefView(stationId, { compact: true }))))
+  slot("saBrief", [stationId], () => panel("sa-brief", el("details", {}, el("summary", {}, `The ${station.name} hint the teams can open`), briefView(stationId, { compact: true }))))
 }
 
-/* ------------------------------------------------------------ restart and demo */
+/* ------------------------------------------------------------ restart */
 
 /** Restart: an empty game, open for the next group at once. The host is already behind the PIN, so one confirmation is enough. */
 async function restartExperience() {
-  if (!(await confirmDialog("Restart the experience? Every team, choice, plan, queue and score is deleted, and an empty game opens for the next group.", "Restart"))) return
-  hostLeads = null
-  selectedTeam = null
+  if (!(await confirmDialog("Restart the experience? Every team, choice, result and upgrade is deleted, and an empty game opens for the next group.", "Restart"))) return
   act("/api/host/reset", {}, "Restarted: an empty game is open")
-}
-
-function renderDemo() {
-  const demo = buildDemo(demoIndex)
-  const s = { ...demo.state, demo: true }
-  const team = s.teams.find((t) => t.id === demo.focus.team)
-  const st = demo.focus.station
-  const station = C.byId(C.STATIONS, st)
-  const screenNodes = []
-  const budget = s.settings.budget
-  const oneShotBoard = (ghosts) => {
-    const choices = { ...team.choices }
-    const chosen = Object.keys(choices).filter((k) => C.decisionsFor(st).some((d) => d.id === k))
-    const view = createBoard({ stationId: st, budget, interactive: true, id: "demoBoard", onDial: (d, o) => { if (choices[d] !== undefined) return; choices[d] = o; chosen.push(d); view.update(choices, { chosen, ghosts }) } })
-    view.update(choices, { chosen, ghosts })
-    const lockNext = () => {
-      const d = C.decisionsFor(st).find((x) => choices[x.id] === undefined)
-      if (!d) return toast(WORDS.allLocked)
-      choices[d.id] = C.REFERENCE_BUILD[d.id]
-      chosen.push(d.id)
-      view.update(choices, { chosen, ghosts })
-    }
-    return { view, lockNext }
-  }
-  if (demo.step.screen === "brief") {
-    screenNodes.push(panel("wide", el("h2", {}, `${station.name}: the brief`),
-      el("div", { class: "brief-gate" }, el("button", { class: "btn primary", disabled: true }, WORDS.readBrief), el("p", { class: "small muted" }, WORDS.briefGateHint), el("p", { class: "one-shot-warning" }, el("b", {}, WORDS.oneShot))),
-      briefView(st, { compact: true })))
-  } else if (demo.step.screen === "tuneOff" || demo.step.screen === "tuneOn") {
-    const { view, lockNext } = oneShotBoard(null)
-    screenNodes.push(panel("wide", el("div", { class: "row" }, el("h2", { style: "margin:0" }, `${team.name} at ${station.name}`), el("span", { style: "flex:1" }),
-      el("button", { class: "btn primary small-btn", id: "demoTurn", onclick: lockNext }, "Lock a dial for me")),
-      demo.step.screen === "tuneOff" ? el("div", { class: "state-banner warn one-shot-banner" }, el("b", {}, WORDS.oneShot)) : learningCard(st, { id: "demoLesson" }),
-      view.el))
-  } else if (demo.step.screen === "plan") {
-    screenNodes.push(panel("wide", stateBanner(`${WORDS.allLocked} (attempt 1): the team taps ${WORDS.callArchitect}.`, "info"), el("div", { class: "actions" }, el("span", { class: "btn primary" }, WORDS.callArchitect)), planSheet(team, team.plans[st], { screenshotPrompt: false })))
-  } else if (demo.step.screen === "rejected") {
-    const { view, lockNext } = oneShotBoard(team.previous[st])
-    screenNodes.push(panel("wide", el("div", { class: "row" }, el("h2", { style: "margin:0" }, `${team.name} at ${station.name}`), el("span", { style: "flex:1" }),
-      el("button", { class: "btn primary small-btn", id: "demoTurn", onclick: lockNext }, "Lock a dial for me")),
-      el("div", { class: "state-banner bad rejected-banner" }, el("b", {}, WORDS.rejected(team.reviews[st].reason))),
-      view.el))
-  } else if (demo.step.screen === "architect") {
-    screenNodes.push(panel("wide", el("h2", {}, `${station.architect} · ${WORDS.pitching}: ${team.name} · ${WORDS.attempt(2)}`), el("div", { class: "pitch-timer" }, `0:${PITCH_SECONDS}`),
-      frozenBoard(team.plans[st], { id: "demoBoard", scene: "live" }), summaryBlock(designSummary(team.plans[st].choices, st, budget)),
-      el("div", { class: "row" }, el("span", { class: "btn go" }, WORDS.approve), el("input", { type: "text", placeholder: "Short reason the team will see", disabled: true }), el("span", { class: "btn danger" }, WORDS.reject))))
-    screenNodes.push(renderApprovals(s))
-  } else if (demo.step.screen === "race") {
-    screenNodes.push(podiumGraphic(s.race.result), panel("", el("h2", {}, "Race ticker"), el("ul", { class: "small" }, s.race.result.events.filter((e) => e.team).slice(0, 6).map((e) => el("li", {}, `Lap ${e.lap}: ${e.text}`)))))
-  } else if (demo.step.screen === "readout") {
-    screenNodes.push(el("div", { class: "wide" }, readoutCard(readoutFor(team, s.race.result, s.settings.stations, budget))))
-  }
-  app.replaceChildren(el("div", { class: "host-grid" },
-    panel("demo-narration wide", el("h2", {}, `Demo mode · ${demo.step.title}`), el("p", {}, demo.step.narration),
-      el("p", { class: "small muted" }, "Pretend teams, pretend game: nothing here touches the real game."),
-      el("div", { class: "row" },
-        button("← Back", () => { demoIndex -= 1; render(true) }, { disabled: demo.index === 0 }),
-        el("span", { class: "muted" }, `${demo.index + 1} / ${demo.total}`),
-        button("Next →", () => { demoIndex += 1; render(true) }, { kind: "primary", disabled: demo.index === demo.total - 1 }),
-        button("Exit demo", () => { demoIndex = null; render(true) }, { kind: "danger" }))),
-    ...screenNodes))
-  window.scrollTo({ top: 0 })
 }
 
 /* ------------------------------------------------------------ render */
@@ -543,44 +363,19 @@ function render(force) {
     }
     return
   }
-  if (me.role === "host" && demoIndex !== null) {
-    if (force || screen !== "demo") {
-      screen = "demo"
-      renderDemo()
-    }
-    return
-  }
   if (!gameClock(state)) {
     if (screen !== "reconnecting") app.replaceChildren(panel("", el("h2", {}, "Reconnecting to the game server"), el("p", { class: "muted" }, "Retrying every second.")))
     screen = "reconnecting"
     return
   }
-  const leads = me.role === "architect" ? me.station : hostLeads
-  if (leads) return renderArchitect(leads, force)
+  if (me.role === "architect") return renderArchitect(me.station, force)
   renderControl(force)
 }
 
 setInterval(() => {
   try {
-    const now = Date.now()
     const node = document.getElementById("bigTimer")
-    if (node && state && demoIndex === null) setText(node, phaseClock(state))
-    const timer = document.getElementById("pitchTimer")
-    if (timer) {
-      const ms = Number(timer.dataset.ends) - (now + offset)
-      setText(timer, clock(ms))
-      timer.classList.toggle("over", ms <= 0)
-      document.getElementById("decidePrompt")?.classList.toggle("show", ms <= 0)
-    }
-    for (const tick of document.querySelectorAll(".tick[data-since]")) {
-      const since = Number(tick.dataset.since)
-      setText(tick, tickText(since, tick.dataset.fmt, now))
-      if (tick.classList.contains("seen")) {
-        const seen = now - since
-        tick.classList.toggle("dead", seen > 30_000)
-        tick.classList.toggle("stale", seen > 12_000 && seen <= 30_000)
-      }
-    }
+    if (node && state) setText(node, phaseClock(state))
   } catch (err) {
     console.error("[podium] host timer", err)
   }

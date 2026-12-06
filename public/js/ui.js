@@ -17,26 +17,11 @@ export function el(tag, attrs = {}, ...children) {
   return node
 }
 
-export function money(value, digits = 1) {
-  const sign = value < 0 ? "−" : ""
-  const abs = Math.abs(value)
-  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(digits)}M`
-  if (abs >= 1e3) return `${sign}$${Math.round(abs / 1e3)}k`
-  return `${sign}$${Math.round(abs)}`
-}
-
-export function delta(value, fmt = money) {
-  if (Math.abs(value) < 1) return "±0"
-  return `${value > 0 ? "+" : ""}${fmt(value)}`
-}
-
 export function clock(ms) {
   if (!Number.isFinite(ms)) return "--:--"
   const s = Math.max(0, Math.round(ms / 1000))
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`
 }
-
-export const pct = (value) => `${Math.round(value * 100)}%`
 
 /* ---------------------------------------------------------------- API */
 
@@ -137,13 +122,6 @@ export function watchState(onState, intervalMs = 1000) {
     offset: () => offset,
     state: () => last,
   }
-}
-
-export function remainingMs(clockState, offset) {
-  if (!clockState) return NaN
-  if (clockState.status === "running" && clockState.endsAt) return clockState.endsAt - (Date.now() + offset)
-  if (clockState.status === "paused") return clockState.remainingMs
-  return NaN
 }
 
 /** The game clock, or null when the state is missing or from an older server: callers show "Reconnecting". */
@@ -292,19 +270,6 @@ export function button(label, onclick, { kind = "secondary", disabled = false, s
 /** The one banner for locked, time-up, not-in-play and reconnecting states. */
 export function stateBanner(text, tone = "warn") {
   return text ? el("div", { class: `state-banner ${tone}`, role: "status" }, text) : null
-}
-
-export function panel(title, ...children) {
-  return el("div", { class: "panel" }, title ? el("h3", { class: "panel-title" }, title) : null, ...children)
-}
-
-export function stat(value, label) {
-  return el("div", { class: "stat" }, el("b", {}, value), el("span", {}, label))
-}
-
-export function meter(label, value, max, text, tone = "") {
-  const fill = Math.max(0, Math.min(1, max > 0 ? value / max : 0))
-  return el("div", { class: "meter" }, el("div", { class: "label" }, el("span", {}, label), el("b", {}, text)), el("div", { class: `bar ${tone}` }, el("i", { style: `width:${Math.round(fill * 100)}%` })))
 }
 
 export function teamChip(team) {
