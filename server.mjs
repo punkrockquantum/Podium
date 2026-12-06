@@ -917,7 +917,7 @@ if (isDirectRun()) {
         process.exit(0)
       }
       console.error(`[podium] Port ${port} is used by another program. See it with: lsof -nP -iTCP:${port} -sTCP:LISTEN`)
-      console.error(`[podium] Stop that program, or pick another port: PORT=8090 npm start`)
+      console.error(`[podium] Stop that program, or pick another port: PORT=8181 npm start`)
     } else if (err.code === "EACCES") {
       console.error(`[podium] This Mac will not allow port ${port}. Use a port above 1024: PORT=8080 npm start`)
     } else if (lan) {
