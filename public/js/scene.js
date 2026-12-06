@@ -6,6 +6,9 @@
  *
  * Pure SVG + CSS (plus SMIL motion for the data packets, which Safari supports natively). Animations
  * pause while the page is hidden. `still` scenes (thumbnails) carry no animation at all.
+ *
+ * While a team is still choosing, a scene never names the setting of a dial that is not locked yet:
+ * each draw function is told which dials are locked (`has(dial)`) and leaves the rest unnamed.
  */
 import * as C from "./catalog.js"
 import { boardFor, pickedOption } from "./model.js"
@@ -157,16 +160,16 @@ function dcScene(root) {
   const powerFill = s("rect", { x: 150, y: 20, height: 10, rx: 5, class: "meter-fill" })
   const powerText = text(420, 29, "", { class: "meter-text" })
   root.append(sign, gens, feed, racks, air, liquid, shimmer, throttle, pue, powerTrack, powerFill, s("line", { x1: 150 + 260 / 1.3, y1: 14, x2: 150 + 260 / 1.3, y2: 36, class: "meter-target" }), powerText)
-  return (board) => {
+  return (board, has) => {
     const v = board.values
     const ch = board.choices
-    sign.textContent = SITE_NAME[ch.location]
+    sign.textContent = has("location") ? SITE_NAME[ch.location] : ""
     const gpu = Math.round(clamp(v.capacity / 100) * 100)
     racks.classList.toggle("throttled", gpu < 100)
     racks.classList.toggle("boost", ch.power === "boost" && gpu >= 100)
     root.dataset.glow = gpu < 100 ? "throttled" : ch.power === "boost" ? "boost" : "full"
     racks.style.setProperty("--glow", (0.25 + 0.75 * gpu / 100).toFixed(2))
-    throttle.textContent = gpu < 100 ? `GPUs running at ${gpu}%` : `GPUs at 100%${ch.power === "cap85" ? " (85% power cap)" : ""}`
+    throttle.textContent = gpu < 100 ? `GPUs running at ${gpu}%` : `GPUs at 100%${ch.power === "cap85" && has("power") ? " (85% power cap)" : ""}`
     throttle.classList.toggle("bad", gpu < 100)
     show(shimmer, ch.cooling === "air" && (ch.power === "boost" || gpu < 100))
     show(air, ch.cooling === "air")
@@ -174,7 +177,7 @@ function dcScene(root) {
     show(liquid, ch.cooling === "liquid")
     root.dataset.cooling = ch.cooling
     show(gens, Boolean(v.nplus1))
-    feed.textContent = v.nplus1 ? "" : "Single feed, no N+1"
+    feed.textContent = v.nplus1 || !has("location") ? "" : "Single feed, no N+1"
     const frac = clamp((v.pue - 1) / 0.8)
     pueFill.setAttribute("y", String(157 - frac * 154))
     pueFill.setAttribute("height", String(frac * 154))
@@ -236,7 +239,7 @@ function networkScene(root, still) {
   const latTarget = s("line", { x1: 270 + 260 * (120 / 250), x2: 270 + 260 * (120 / 250), y1: 190, y2: 212, class: "meter-target" })
   const online = text(400, 22, "", { class: "meter-text", "text-anchor": "middle" })
   root.append(satellite, cloud, packets, drops, garage, flag, latTrack, latFill, latTarget, latency, online)
-  return (board) => {
+  return (board, has) => {
     const v = board.values
     const ch = board.choices
     const routeClass = { public: "route-public", crossconnect: "route-private", darkfibre: "route-dark" }[ch.path]
@@ -244,7 +247,7 @@ function networkScene(root, still) {
     show(paths.second, ch.link !== "single")
     show(paths.sat, ch.link === "satellite")
     show(satellite, ch.link === "satellite")
-    show(cloud, ch.path === "public")
+    show(cloud, ch.path === "public" && has("path"))
     show(drops, ch.path === "public" || ch.link === "single")
     root.dataset.paths = String(1 + (ch.link !== "single" ? 1 : 0) + (ch.link === "satellite" ? 1 : 0))
     root.dataset.drops = String(ch.path === "public" || ch.link === "single")
@@ -269,7 +272,7 @@ function networkScene(root, still) {
 
 /* ------------------------------------------------------------ OEMs: the rack row and the purse */
 
-const HW_LABEL = { incumbent: "2019 kit", tier1: "Dell · HPE · Lenovo", dgx: "NVIDIA DGX" }
+const HW_LABEL = { incumbent: "Last-generation kit", tier1: "Dell · HPE · Lenovo", dgx: "NVIDIA DGX" }
 
 function oemScene(root) {
   root.append(s("rect", { x: 6, y: 6, width: 788, height: 228, rx: 16, class: "sky" }))
@@ -306,12 +309,12 @@ function oemScene(root) {
   const leadText = text(80, -22, "", { class: "meter-text", "text-anchor": "middle" })
   cal.append(raceFlag, delivery, leadText)
   root.append(rack, hwText, perfTrack, perfFill, perfTarget, perfText, capex.g, opex.g, payText, clock, clockText, cal)
-  return (board) => {
+  return (board, has) => {
     const v = board.values
     const ch = board.choices
     rack.setAttribute("class", `oem-rack hw-${ch.vendor}`)
     root.dataset.hardware = ch.vendor
-    hwText.textContent = HW_LABEL[ch.vendor]
+    hwText.textContent = has("vendor") ? HW_LABEL[ch.vendor] : ""
     perfFill.setAttribute("width", String(280 * clamp(v.perf / 3.5)))
     perfFill.classList.toggle("bad", v.perf < 2)
     perfText.textContent = `${v.perf.toFixed(1)}× today's performance · target 2×`
@@ -322,9 +325,9 @@ function oemScene(root) {
       jarNode.fill.classList.toggle("bad", cap.over > 0)
       jarNode.value.textContent = `${money(cap.used)} of ${money(cap.cap)}`
     }
-    payText.textContent = opt(board, "payment").name
+    payText.textContent = has("payment") ? opt(board, "payment").name : ""
     clock.setAttribute("class", `support-clock sup-${ch.support}`)
-    clockText.textContent = { basic: "Fix in 72 h: parts by post", nbd: "Fix next day", "4h": "Fix in 4 h, 24/7" }[ch.support]
+    clockText.textContent = has("support") ? { basic: "Fix in 72 h: parts by post", nbd: "Fix next day", "4h": "Fix in 4 h, 24/7" }[ch.support] : `Fix in ${Math.round(v.fix)} h`
     delivery.setAttribute("cx", String(160 * clamp(v.lead / 24)))
     delivery.classList.toggle("bad", v.lead > 12)
     leadText.textContent = `Delivered in ${Math.round(v.lead)} weeks`
@@ -352,13 +355,13 @@ const LABELS = {
     garage: (b) => ({ wifi: "Garage Wi-Fi: breaks FIA 5.2", umbilical: "Wired umbilical: legal and steady", edge: "Edge cache: −20 ms in garage" })[b.choices.garage],
   },
   oem: {
-    vendor: (b) => `${{ incumbent: "Incumbent kit", tier1: "Dell/HPE/Lenovo", dgx: "NVIDIA DGX" }[b.choices.vendor]}: ${b.values.perf.toFixed(1)}× today's performance`,
+    vendor: (b) => `${{ incumbent: "Last-gen kit", tier1: "Dell/HPE/Lenovo", dgx: "NVIDIA DGX" }[b.choices.vendor]}: ${b.values.perf.toFixed(1)}× today's performance`,
     payment: (b) => (b.payment === "buy" ? `Buy outright: ${money(b.caps.find((c) => c.id === "capex").used)} CapEx now` : `${b.payment === "aas" ? "As-a-service" : "Lease"}: ${money(b.caps.find((c) => c.id === "opex").used)} a year`),
     support: (b) => ({ basic: "Basic support: 72 h fixes", nbd: "Next-day support: 24 h fixes", "4h": "4-hour support: 4 h fixes" })[b.choices.support],
   },
 }
 
-/** Up to three labels, one per dial, each with the seconds that dial found against today's setting. */
+/** Three labels, one per dial, each with the seconds that dial found against the standard setting. */
 export function sceneLabels(board) {
   return C.decisionsFor(board.station).map((d) => {
     const base = LABELS[board.station][d.id](board)
@@ -373,10 +376,13 @@ export function sceneLabels(board) {
 
 /**
  * The scenario visual for one table. `still` scenes are thumbnails (no animation);
- * update(board) redraws the scene, the labels, the headline seconds and the outcome line.
+ * update(board, { chosen }) redraws the scene, the labels, the headline seconds and the outcome line.
+ * `chosen` lists the dials the team has locked (omit it for a finished board): until all three are
+ * locked the scene shows no label or name for an open dial and gives no verdict.
  */
 export function createScene(stationId, { still = false, thumb = false } = {}) {
   const station = C.byId(C.STATIONS, stationId)
+  const dials = C.decisionsFor(stationId)
   const svgNode = s("svg", { viewBox: "0 0 800 240", class: `scene-svg${still ? "" : " live"}`, role: "img", "aria-label": `${station.name} scenario`, preserveAspectRatio: "xMidYMid meet" })
   const draw = SCENES[stationId](svgNode, still)
   const secNum = el("b", { class: "sec-num" })
@@ -385,20 +391,24 @@ export function createScene(stationId, { still = false, thumb = false } = {}) {
   const line = el("p", { class: "scene-line" })
   const node = el("div", { class: `scene${still ? " still" : ""}${thumb ? " thumb-scene" : ""}`, "data-scene": stationId, style: `--table:${station.color}` },
     el("div", { class: "scene-head" },
-      el("div", { class: "scene-problem" }, el("span", { class: "problem-tag" }, `Scenario · ${station.name}`), el("p", {}, station.problem),
-        el("span", { class: "scene-wants" }, `The ${station.architect} wants: ${station.looking}`)),
+      el("div", { class: "scene-problem" }, el("span", { class: "problem-tag" }, `Scenario · ${station.name}`), line),
       el("div", { class: "scene-outcome", "aria-live": "polite" }, secNum, secCap)),
     el("div", { class: "scene-stage" }, svgNode),
-    labels, line)
-  const update = (board) => {
-    draw(board)
-    node.classList.toggle("not-allowed", !board.allowed)
-    node.classList.toggle("in-zone", board.inZone)
+    labels)
+  const update = (board, { chosen = null } = {}) => {
+    const locked = chosen || dials.map((d) => d.id)
+    const deciding = locked.length < dials.length
+    const has = (dial) => locked.includes(dial)
+    draw(board, has)
+    /* While choosing, only a rule a locked dial breaks is called out: the standard setup's own breaches wait for the verdict. */
+    const flagged = !board.allowed && (!deciding || board.breaches.some((b) => b.kind === "fia" && has(b.dial)))
+    node.classList.toggle("not-allowed", flagged)
+    node.classList.toggle("in-zone", board.inZone && !deciding)
     node.dataset.seconds = board.seconds.toFixed(2)
-    secNum.textContent = board.allowed ? `${board.seconds.toFixed(2)} s` : "Not allowed"
-    secCap.textContent = board.allowed ? "found per lap" : "0.00 s counts"
-    if (!thumb) labels.replaceChildren(...sceneLabels(board).map((l) => el("span", { class: `scene-label${l.gain > 0 ? " up" : l.gain < 0 ? " down" : ""}`, "data-dial": l.dial }, l.text)))
-    line.textContent = board.outcome
+    secNum.textContent = flagged ? "Not allowed" : `${board.seconds.toFixed(2)} s`
+    secCap.textContent = flagged ? "0.00 s counts" : deciding ? "found per lap so far" : "found per lap"
+    if (!thumb) labels.replaceChildren(...sceneLabels(board).filter((l) => has(l.dial)).map((l) => el("span", { class: `scene-label${l.gain > 0 ? " up" : l.gain < 0 ? " down" : ""}`, "data-dial": l.dial }, l.text)))
+    line.textContent = !deciding ? board.outcome : locked.length ? `Locked ${locked.length} of ${dials.length}: ${dials.length - locked.length} to go.` : "Three choices to make."
   }
   return { el: node, update }
 }

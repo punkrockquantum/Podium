@@ -1,7 +1,7 @@
 /**
  * The tuning model: from a table's three dials to its gauges, cap bars, FIA chips and FIT score.
  * Pure and deterministic; the iPads, the host, the server, the race and the tests share it, so the
- * board a team sees is exactly the board the SA approves and the race uses.
+ * board a team sees is exactly the board that scores, the SA validates and the race uses.
  *
  * FIT (0–100): every target in its zone and inside every cap scores 80–100 (more spare budget,
  * higher FIT). Otherwise FIT is 70 × the mean closeness to each target. Any cap or FIA breach caps
@@ -19,7 +19,7 @@ const FIT_OFF_MAX = 70
 /** Spare budget (share of a cap) that earns the full +20 inside the zone. */
 const FULL_HEADROOM = 0.5
 
-/** The team's choices with every missing or invalid value replaced by today's setup. */
+/** The team's choices with every missing or invalid value replaced by the standard setup. */
 export function choicesOf(team) {
   const out = {}
   for (const d of C.DECISIONS) {
@@ -194,7 +194,7 @@ export function boardFor(stationId, choices, budgetId = C.DEFAULT_BUDGET) {
       const b = breaches.find((x) => x.kind === "cap")
       return `${b.title}: ${b.id === "power" ? "the site would trip and throttle" : "the FIA would reject this budget"}.`
     },
-    fia: () => `Breaks FIA ${breaches.find((b) => b.kind === "fia").rule}: a rule breach cannot win approval.`,
+    fia: () => `Breaks FIA ${breaches.find((b) => b.kind === "fia").rule}: a rule breach is not allowed.`,
     off: () => `${metCount} of ${targets.length} targets in the zone, inside the caps.`,
   }[status]()
 
@@ -222,7 +222,7 @@ export function boardFor(stationId, choices, budgetId = C.DEFAULT_BUDGET) {
     }
   } else {
     const better = alternatives(stationId, full, budgetId).find((alt) => alt.core.inZone && alt.core.fit > core.fit)
-    hint = better ? `In the zone. ${capitalise(better.option.as)} would leave more budget spare (FIT ${better.core.fit}).` : "In the zone with budget to spare: ready to pitch."
+    hint = better ? `In the zone. ${capitalise(better.option.as)} would leave more budget spare (FIT ${better.core.fit}).` : "In the zone with budget to spare."
   }
 
   return {
@@ -292,7 +292,7 @@ const CAP_OUTCOME = {
 }
 
 /**
- * Seconds found per lap: 0.00 on today's setup, up to 0.20 s closing in on the targets, and
+ * Seconds found per lap: 0.00 on the standard setup, up to 0.20 s closing in on the targets, and
  * 0.25–0.35 s in the zone (more budget spare, more time). A cap or FIA breach is not allowed and
  * finds no time.
  */
@@ -311,7 +311,7 @@ function outcomeOf(station, b) {
   const seconds = Math.round(SECONDS_OFF_MAX * clamp((b.fit - b.todayFit) / span) * 100) / 100
   const worst = [...b.targets].filter((t) => !t.ok).sort((x, y) => x.closeness - y.closeness)[0]
   const miss = SHORT_MISS[worst.id] || station.targets.find((t) => t.id === worst.id).miss
-  return { seconds, allowed: true, outcome: `${miss}: ${IMPACT[worst.id] || "keep tuning"}. ${fmt(seconds)} found so far.` }
+  return { seconds, allowed: true, outcome: `${miss}: ${IMPACT[worst.id] || "off target"}. ${fmt(seconds)} found.` }
 }
 
 /** Seconds found per lap across the boards the race sees. */
@@ -319,7 +319,7 @@ export function secondsTotal(ev, stationIds = Object.keys(ev.boards || {})) {
   return Math.round(stationIds.reduce((sum, id) => sum + (ev.boards?.[id]?.seconds || 0), 0) * 100) / 100
 }
 
-/** Every table's board for a team (missing dials sit at today's setup). */
+/** Every table's board for a team (missing dials sit at the standard setup). */
 export function evaluate(team, budgetId = C.DEFAULT_BUDGET, stationIds = C.STATIONS.map((s) => s.id)) {
   const choices = choicesOf(team)
   const boards = Object.fromEntries(stationIds.map((id) => [id, boardFor(id, choices, budgetId)]))
@@ -348,33 +348,86 @@ function penaltiesFor(boards) {
   return out
 }
 
-/** A table counts only once its SA approved the pitched board. */
-export function completedStations(team, stationIds = C.STATIONS.map((s) => s.id)) {
-  return stationIds.filter((id) => team?.reviews?.[id]?.status === "approved")
+/* ------------------------------------------------------------ finished tables, upgrades and the standings */
+
+const ALL = C.STATIONS.map((s) => s.id)
+const round2 = (value) => Math.round(value * 100) / 100
+
+/** The dials a team has locked at a table: a choice, once made, is a lock. */
+export function lockedDials(team, stationId) {
+  const choices = team?.choices || {}
+  return C.decisionsFor(stationId).map((d) => d.id).filter((id) => C.validChoice(id, choices[id]))
+}
+
+/** A table is finished, and scores, the moment its three dials hold a choice. */
+export const isFinished = (team, stationId) => lockedDials(team, stationId).length === C.decisionsFor(stationId).length
+export const finishedStations = (team, stationIds = ALL) => stationIds.filter((id) => isFinished(team, id))
+
+/**
+ * One team at one table: how many dials are locked, the board once it is finished, any upgrade the
+ * Solutions Architect added, and the seconds it counts for (the board's plus the upgrade's). A table
+ * that is not finished is the standard setup: 0.00 s. `state` is none, partial, zone, off, over or fia.
+ */
+export function tableResult(team, stationId, budgetId = C.DEFAULT_BUDGET) {
+  const locked = lockedDials(team, stationId).length
+  const of = C.decisionsFor(stationId).length
+  if (locked < of) return { station: stationId, locked, of, finished: false, state: locked ? "partial" : "none", board: null, fit: null, inZone: false, upgrade: null, seconds: 0, points: 0 }
+  const board = boardFor(stationId, team.choices, budgetId)
+  const upgrade = board.inZone ? C.upgrade(stationId, team?.upgrades?.[stationId]?.id) : null
+  const seconds = round2(board.seconds + (upgrade ? C.upgradeSeconds(upgrade.gain) : 0))
+  return { station: stationId, locked, of, finished: true, state: board.status, board, fit: board.fit, inZone: board.inZone, upgrade, seconds, points: C.tablePoints(board.fit) }
 }
 
 /**
- * The team as the race sees it: dials only from approved tables; every other table races on the
- * customer's existing setup. `missed` tables were never locked in; `notApproved` ones were.
+ * The team as the race sees it: dials only from finished tables; every other table stays on the
+ * standard setup. `notPlayed` lists the tables that were not finished.
  */
-export function effectiveTeam(team, stationIds = C.STATIONS.map((s) => s.id)) {
-  const done = new Set(completedStations(team, stationIds))
+export function effectiveTeam(team, stationIds = ALL) {
+  const done = new Set(finishedStations(team, stationIds))
   const choices = {}
   for (const [key, value] of Object.entries(team?.choices || {})) {
     const d = C.decision(key)
     if (d && done.has(d.station)) choices[key] = value
   }
-  const pending = stationIds.filter((id) => !done.has(id))
-  const tried = (id) => Boolean(team?.plans?.[id] || team?.submitted?.[id] || team?.reviews?.[id])
-  return { ...team, choices, approved: [...done], missed: pending.filter((id) => !tried(id)), notApproved: pending.filter(tried) }
+  return { ...team, choices, finished: [...done], notPlayed: stationIds.filter((id) => !done.has(id)) }
 }
 
-/** The seconds per lap the race will use for a team: approved tables as tuned, the rest on today's setup. */
-export function raceSeconds(team, budgetId = C.DEFAULT_BUDGET, stationIds = C.STATIONS.map((s) => s.id)) {
-  return evaluate(effectiveTeam(team, stationIds), budgetId, stationIds).secondsTotal
+/** A team's score so far: every table's result, the seconds found per lap, the table points and how many tables are done. */
+export function teamScore(team, budgetId = C.DEFAULT_BUDGET, stationIds = ALL) {
+  const tables = Object.fromEntries(stationIds.map((id) => [id, tableResult(team, id, budgetId)]))
+  const list = Object.values(tables)
+  return { tables, seconds: round2(list.reduce((sum, t) => sum + t.seconds, 0)), points: list.reduce((sum, t) => sum + t.points, 0), done: list.filter((t) => t.finished).length }
 }
 
-/** Every combination of one table's three dials, scored (for the tests and the demo). */
+/** The seconds per lap a team has found: finished tables as locked (plus upgrades), the rest on the standard setup. */
+export const teamSeconds = (team, budgetId = C.DEFAULT_BUDGET, stationIds = ALL) => teamScore(team, budgetId, stationIds).seconds
+
+/** The ladder: every team with its score, most seconds found first (then table points, then name), with its position. */
+export function standings(state) {
+  const ids = state?.settings?.stations || ALL
+  const budget = state?.settings?.budget || C.DEFAULT_BUDGET
+  return (state?.teams || [])
+    .map((team) => ({ team, ...teamScore(team, budget, ids) }))
+    .sort((a, b) => b.seconds - a.seconds || b.points - a.points || a.team.name.localeCompare(b.team.name))
+    .map((row, i) => ({ ...row, position: i + 1 }))
+}
+
+/**
+ * What would have found more time at a finished table: the setup closest to the team's own (fewest
+ * dials changed, then the most seconds) that finds more. Null when nothing does: a winning setup.
+ */
+export function betterSetup(stationId, choices, budgetId = C.DEFAULT_BUDGET) {
+  const own = boardFor(stationId, choices, budgetId)
+  const dials = C.decisionsFor(stationId)
+  const changed = (b) => dials.filter((d) => b.choices[d.id] !== own.choices[d.id])
+  const better = allBoards(stationId, budgetId)
+    .filter((b) => b.seconds > own.seconds && (b.inZone || !own.inZone))
+    .sort((a, b) => (b.inZone - a.inZone) || changed(a).length - changed(b).length || b.seconds - a.seconds || b.fit - a.fit)[0]
+  if (!better) return null
+  return { board: better, gain: round2(better.seconds - own.seconds), changes: changed(better).map((d) => ({ decision: d, from: pickedOption(d.id, own.choices), to: pickedOption(d.id, better.choices) })) }
+}
+
+/** Every combination of one table's three dials, scored (for the verdict and the tests). */
 export function allBoards(stationId, budgetId = C.DEFAULT_BUDGET) {
   const [a, b, c] = C.decisionsFor(stationId)
   const out = []

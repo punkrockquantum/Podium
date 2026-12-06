@@ -1,10 +1,11 @@
 /**
- * The tuning board: one component on every table, the SA's screen, the plan page, demo mode
- * and the readout. Problem, gauges with a green target zone and a grey "today" needle, cap-line
- * bars, FIA chips, the FIT ring and three dials. SVG and CSS only.
+ * The board: one component on every table and in the readout. The live scene, gauges with a green
+ * target zone and an unlabelled grey starting mark, cap-line bars, FIA chips, the FIT ring and
+ * three dials. SVG and CSS only.
  *
- * createBoard() builds the DOM once and update() moves needles and bars in place, so every dial
- * turn animates instead of re-rendering.
+ * createBoard() builds the DOM once and update() moves needles and bars in place, so every lock
+ * animates instead of re-rendering. Nothing on it says which setting is right, wrong or in use
+ * today: a dial shows each setting's name, what it is and its figures, and nothing else.
  */
 import * as C from "./catalog.js"
 import { boardFor } from "./model.js"
@@ -23,7 +24,9 @@ const money = (v) => (Math.abs(v) >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Mat
 /* ------------------------------------------------------------ FIT ring */
 
 export const fitTone = (fit, status) => (status === "zone" ? "zone" : status === "over" || status === "fia" ? "bad" : fit >= 60 ? "close" : "far")
-export const STATUS_WORD = { zone: WORDS.inZone, off: "Not in the zone yet", over: WORDS.overCap, fia: "FIA breach" }
+export const STATUS_WORD = { zone: WORDS.inZone, off: WORDS.offTarget, over: WORDS.overCap, fia: "FIA breach" }
+/** The verdict in one word or two: in the zone, close, off target or not allowed. */
+export const verdictWord = (board) => (board.inZone ? WORDS.inZone : !board.allowed ? WORDS.notAllowed : board.fit >= 60 ? WORDS.close : WORDS.offTarget)
 
 function ringSvg(size, stroke) {
   const r = (size - stroke) / 2
@@ -36,7 +39,7 @@ function ringSvg(size, stroke) {
   return { root, set: (fit) => { arc.setAttribute("stroke-dasharray", `${(c * clamp(fit / 100))} ${c}`); label.textContent = String(Math.round(fit)) } }
 }
 
-/** A small FIT ring: grey when the board is not approved (or not started). */
+/** A small FIT ring: grey when the table is not finished. */
 export function miniFit(fit, { status = "off", grey = false, size = 34, title = "" } = {}) {
   const ring = ringSvg(size, size > 30 ? 5 : 4)
   ring.set(Number.isFinite(fit) ? fit : 0)
@@ -58,7 +61,7 @@ function gauge(t) {
   if (t.kind === "pass") {
     const mark = el("b", { class: "pass-mark" })
     const value = el("span", { class: "gauge-value" })
-    const node = el("div", { class: "gauge pass", "data-target": t.id }, el("div", { class: "pass-box" }, mark), value, el("span", { class: "gauge-name" }, t.name), el("span", { class: "gauge-sub" }, `Target: ${t.zone} · today: ${t.todayDisplay}`))
+    const node = el("div", { class: "gauge pass", "data-target": t.id }, el("div", { class: "pass-box" }, mark), value, el("span", { class: "gauge-name" }, t.name), el("span", { class: "gauge-sub" }, `Target: ${t.zone}`))
     return { node, set: (x) => { node.classList.toggle("ok", x.ok); mark.textContent = x.ok ? "✓" : "✗"; value.textContent = x.display } }
   }
   const zone = t.kind === "max" ? [0, fracOf(t, t.target)] : [fracOf(t, t.target), 1]
@@ -71,7 +74,7 @@ function gauge(t) {
   needle.append(svg("line", { x1: 60, y1: 62, x2: 60, y2: 18 }), svg("circle", { cx: 60, cy: 62, r: 5 }))
   root.append(ghost, needle)
   const value = el("span", { class: "gauge-value" })
-  const node = el("div", { class: "gauge", "data-target": t.id }, root, value, el("span", { class: "gauge-name" }, t.name), el("span", { class: "gauge-sub" }, `Target: ${t.zone} · today: ${t.todayDisplay}`))
+  const node = el("div", { class: "gauge", "data-target": t.id }, root, value, el("span", { class: "gauge-name" }, t.name), el("span", { class: "gauge-sub" }, `Target: ${t.zone}`))
   return { node, set: (x) => { node.classList.toggle("ok", x.ok); needle.style.transform = `rotate(${deg(x.value)}deg)`; value.textContent = x.display } }
 }
 
@@ -85,7 +88,7 @@ function capBar(c) {
   const name = c.id === "capex" ? "CapEx vs this table's envelope" : c.id === "opex" ? "Yearly OpEx vs the cost-cap allowance" : c.name
   const node = el("div", { class: "capbar", "data-cap": c.id },
     el("div", { class: "capbar-label" }, el("span", {}, name), text),
-    el("div", { class: "capbar-track" }, fill, el("b", { class: "capbar-line", style: `left:${(100 / 1.6).toFixed(1)}%`, title: "Cap" }), el("s", { class: "capbar-ghost", style: `left:${(clamp(c.today / scale) * 100).toFixed(1)}%`, title: "Today" })),
+    el("div", { class: "capbar-track" }, fill, el("b", { class: "capbar-line", style: `left:${(100 / 1.6).toFixed(1)}%`, title: "Cap" }), el("s", { class: "capbar-ghost", style: `left:${(clamp(c.today / scale) * 100).toFixed(1)}%` })),
     consequence)
   return {
     node,
@@ -102,36 +105,33 @@ function capBar(c) {
 /* ------------------------------------------------------------ dials */
 
 /**
- * One dial. On a table the first tap locks it (one-shot): the chosen setting shows a padlock, the
- * others go quiet, and an open dial reads "Tap once to lock". After a rejection the previous pick
- * shows as a "last time" ghost.
+ * One dial: three settings side by side, each with its name, one plain sentence and its figures.
+ * On a table the first tap locks it: the chosen setting shows a padlock and the others go quiet.
+ * The buttons keep their size and their words when a dial locks, so nothing moves under the finger.
  */
 function dial(d, { interactive, onDial }) {
   const setting = el("span", { class: "dial-setting" })
   const buttons = d.options.map((o) => el("button", { class: "seg-btn", "data-option": o.id, role: "radio", type: "button", onclick: (e) => interactive && !e.currentTarget.disabled && onDial?.(d.id, o.id) },
-    el("span", {}, o.name), o.id === d.today ? el("small", { class: "seg-today" }, "today") : null, o.fia ? el("small", { class: "seg-fia" }, o.illegal ? `Breaks FIA ${o.fia}` : `FIA ${o.fia}`) : null,
-    el("small", { class: "seg-ghost" }, WORDS.lastTime), el("small", { class: "seg-lock", "aria-label": WORDS.locked }, "🔒")))
+    el("b", { class: "opt-name" }, o.name), el("span", { class: "opt-text" }, o.text), el("small", { class: "opt-fact" }, o.fact),
+    el("small", { class: "seg-lock", "aria-label": WORDS.locked }, "🔒")))
   const node = el("div", { class: "dial", "data-dial": d.id },
-    el("div", { class: "dial-head" }, el("b", {}, d.name), setting),
-    el("div", { class: "seg", role: "radiogroup", "aria-label": d.name }, buttons),
-    el("p", { class: "dial-why" }, el("b", {}, "Why it matters to the F1 team: "), d.why),
-    el("p", { class: "dial-how" }, el("b", {}, `${WORDS.howProviderHelps}: `), d.how))
+    el("div", { class: "dial-head" }, el("b", {}, d.name), el("span", { class: "dial-what" }, d.what), setting),
+    el("div", { class: "seg", role: "radiogroup", "aria-label": d.name }, buttons))
   return {
     node,
-    /** `chosen`: the team has locked this dial (false shows no selection); `ghost`: last time's option id. */
-    set: (value, locked, { chosen = true, ghost = null } = {}) => {
+    /** `chosen`: the team has locked this dial (false shows no selection). */
+    set: (value, locked, { chosen = true } = {}) => {
       const o = d.options.find((x) => x.id === value)
       const open = interactive && !locked && !chosen
       node.classList.toggle("chosen", chosen)
       node.classList.toggle("open", open)
-      setting.textContent = chosen ? `🔒 ${o?.text || ""}` : open ? WORDS.tapToLock : ""
-      for (const b of buttons) {
-        const on = chosen && b.dataset.option === value
-        b.classList.toggle("on", on)
-        b.classList.toggle("muted", chosen && !on)
-        b.classList.toggle("ghost", !chosen && ghost === b.dataset.option)
-        b.setAttribute("aria-checked", String(on))
-        b.disabled = !interactive || locked || chosen
+      setting.textContent = chosen ? `🔒 ${WORDS.locked}: ${o?.name || ""}` : open ? WORDS.tapToLock : ""
+      for (const btn of buttons) {
+        const on = chosen && btn.dataset.option === value
+        btn.classList.toggle("on", on)
+        btn.classList.toggle("muted", chosen && !on)
+        btn.setAttribute("aria-checked", String(on))
+        btn.disabled = !interactive || locked || chosen
       }
     },
   }
@@ -193,9 +193,9 @@ function dockScene(sceneNode) {
 
 /**
  * Build a board for one table. `interactive` boards call onDial(decisionId, optionId); read-only
- * boards (SA, plan page, demo) show the same gauges with the dials disabled.
+ * boards (the readout) show the same gauges with the dials disabled.
  */
-export function createBoard({ stationId, budget = C.DEFAULT_BUDGET, interactive = false, onDial = null, showProblem = true, showDials = true, id = null, scene = "live", sticky = false }) {
+export function createBoard({ stationId, budget = C.DEFAULT_BUDGET, interactive = false, onDial = null, showDials = true, id = null, scene = "live", sticky = false }) {
   const station = C.byId(C.STATIONS, stationId)
   const first = boardFor(stationId, {}, budget)
   const sceneView = scene ? createScene(stationId, { still: scene === "still" }) : null
@@ -211,41 +211,39 @@ export function createBoard({ stationId, budget = C.DEFAULT_BUDGET, interactive 
   const chips = el("div", { class: "chips" })
   const notes = el("p", { class: "board-notes small" })
   const dials = C.decisionsFor(stationId).map((d) => dial(d, { interactive, onDial }))
-  const lockCount = el("div", { class: "lock-count", role: "status", "aria-live": "polite" })
+  const lockCount = el("b", { class: "lock-count", role: "status", "aria-live": "polite" })
   const node = el("div", { class: "board", id, "data-station": stationId, style: `--table:${station.color}` },
     sceneNode,
-    showProblem && !sceneView ? el("div", { class: "board-problem" }, el("span", { class: "problem-tag" }, `${WORDS.problem} · ${station.name}`), el("p", {}, station.problem)) : null,
     el("div", { class: "board-grid" },
       el("div", { class: "board-readings" },
         fitBox,
         el("div", { class: "gauges" }, gauges.map((g) => g.node)),
         el("div", { class: "caps" }, bars.map((b) => b.node)),
         chips, notes,
-        el("p", { class: "legend small" }, el("i", { class: "lg-zone" }), " target zone ", el("i", { class: "lg-ghost" }), ` ${WORDS.today} `, el("i", { class: "lg-cap" }), " cap line")),
-      showDials ? el("div", { class: "board-dials" }, interactive ? lockCount : null, dials.map((d) => d.node)) : null))
+        el("p", { class: "legend small" }, el("i", { class: "lg-zone" }), " target zone ", el("i", { class: "lg-ghost" }), " where you start ", el("i", { class: "lg-cap" }), " cap line")),
+      showDials ? el("div", { class: "board-dials" }, interactive ? el("div", { class: "lock-row" }, lockCount, el("span", { class: "one-shot" }, WORDS.oneShot)) : null, dials.map((d) => d.node)) : null))
   let current = first
-  /**
-   * `chosen`: the dial ids the team has locked (omit on read-only boards, where every dial shows
-   * its setting); `ghosts`: dial id → last time's option, shown after a rejection.
-   */
-  const update = (choices, { locked = false, board = null, chosen = null, ghosts = null } = {}) => {
-    current = board || boardFor(stationId, choices, budget)
-    sceneView?.update(current)
+  /** `chosen`: the dial ids the team has locked (omit on read-only boards, where every dial shows its setting). */
+  const update = (choices, { locked = false, chosen = null } = {}) => {
+    current = boardFor(stationId, choices, budget)
+    sceneView?.update(current, { chosen })
     ring.set(current.fit)
-    fitBox.className = `fit-box tone-${fitTone(current.fit, current.status)}`
-    status.textContent = STATUS_WORD[current.status]
-    sentence.textContent = current.sentence
-    /* The fix-it hint names a dial setting, so it waits until every dial is locked: the brief is the guide while choices are open. */
+    /* While choices are open the board gives readings, not a verdict: no breach wording, and no advice naming a setting. */
     const deciding = Boolean(chosen) && chosen.length < dials.length
-    hint.textContent = deciding ? WORDS.hintWaits : current.status === "zone" && !current.hint.startsWith("In the zone.") ? "" : current.hint
+    const met = current.targets.filter((t) => t.ok).length
+    fitBox.className = `fit-box tone-${deciding ? fitTone(current.fit, current.inZone ? "zone" : "off") : fitTone(current.fit, current.status)}`
+    status.textContent = deciding ? WORDS.lockedCount(chosen.length, dials.length) : STATUS_WORD[current.status]
+    sentence.textContent = deciding ? `${met} of ${current.targets.length} targets in the zone so far.` : current.sentence
+    hint.textContent = deciding ? WORDS.hintWaits : ""
     current.targets.forEach((t, i) => gauges[i].set(t))
     current.caps.forEach((c, i) => bars[i].set(c, { deciding }))
-    chips.replaceChildren(...current.breaches.filter((b) => b.kind === "fia").map((b) => el("span", { class: "chip fia" }, el("b", {}, `FIA ${b.rule}`), ` ${b.text.replace(/^FIA [\d.]+:?\s*/, "")}`)))
+    const shown = current.breaches.filter((b) => b.kind === "fia" && (!deciding || chosen.includes(b.dial)))
+    chips.replaceChildren(...shown.map((b) => el("span", { class: "chip fia" }, el("b", {}, `FIA ${b.rule}`), ` ${b.text.replace(/^FIA [\d.]+:?\s*/, "")}`)))
     notes.textContent = current.notes.join(" ")
-    node.classList.toggle("in-zone", current.inZone)
+    node.classList.toggle("in-zone", current.inZone && !deciding)
     for (const d of dials) {
-      const id = d.node.dataset.dial
-      d.set(current.choices[id], locked, { chosen: chosen ? chosen.includes(id) : true, ghost: ghosts?.[id] ?? null })
+      const dialId = d.node.dataset.dial
+      d.set(current.choices[dialId], locked, { chosen: chosen ? chosen.includes(dialId) : true })
     }
     if (chosen) {
       const n = chosen.length
@@ -257,27 +255,10 @@ export function createBoard({ stationId, budget = C.DEFAULT_BUDGET, interactive 
   return { el: node, update, board: () => current }
 }
 
-/** A read-only board for a frozen plan (the plan page, the SA, demo mode). */
-export function staticBoard(stationId, choices, budget, opts = {}) {
-  const view = createBoard({ stationId, budget, interactive: false, ...opts })
-  view.update(choices, { locked: true })
-  return view.el
-}
-
-/** "What you just learned": why it matters to the customer, and the provider's role. */
-export function learningCard(stationId, { onClose = null, id = "learnCard" } = {}) {
-  const station = C.byId(C.STATIONS, stationId)
-  return el("div", { class: "learn-card", id, role: "status" },
-    el("h3", {}, `💡 ${WORDS.learned}`),
-    el("p", {}, el("b", {}, "For the customer: "), station.lesson.why),
-    el("p", {}, el("b", {}, "The provider's role: "), station.lesson.provider),
-    onClose ? el("button", { class: "btn small-btn", onclick: onClose }, "Got it") : null)
-}
-
 /** A readout thumbnail: the final scene with its seconds, the table's FIT and three target ticks. */
 export function boardThumb(rb) {
-  return el("div", { class: `thumb${rb.raced === "today" ? " today" : ""}`, style: `--table:${rb.color}`, "data-station": rb.station },
+  return el("div", { class: `thumb${rb.finished ? "" : " standard"}`, style: `--table:${rb.color}`, "data-station": rb.station },
     rb.board ? sceneThumb(rb.board) : null,
-    el("div", { class: "thumb-head" }, miniFit(rb.fit, { status: rb.status, grey: rb.raced === "today", size: 44 }), el("div", {}, el("b", {}, rb.name), el("span", { class: "small muted" }, rb.story || (rb.raced === "today" ? `Not approved: raced on ${WORDS.todaySetup.toLowerCase()}` : rb.inZone ? `Approved · ${WORDS.inZone}` : "Approved, outside the zone")))),
+    el("div", { class: "thumb-head" }, miniFit(rb.fit, { status: rb.status, grey: !rb.finished, size: 44 }), el("div", {}, el("b", {}, rb.name), el("span", { class: "small muted" }, rb.story))),
     el("ul", {}, rb.targets.map((t) => el("li", { class: t.ok ? "ok" : "bad" }, `${t.ok ? "✓" : "✗"} ${t.name}: ${t.display}`))))
 }
