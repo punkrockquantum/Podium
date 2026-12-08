@@ -40,8 +40,6 @@ export const FRONT_TEAMS = 3
  * (`share` of the racing line, and `wide` metres to its own side of it: the grid is two files, and
  * each computer car keeps to the side it started on). No real team is meant by any of them.
  */
-/** Each computer car leaves its slot this many seconds after the car in the slot ahead could: a field that gets away in order, not on top of itself. */
-export const REACTION_S = 0.12
 export const COMPUTER_CARS = Object.freeze([
   { name: "Biscuit Tin GP", number: 52, color: "#8b95a7", share: 0.66, wide: 1.5 },
   { name: "Turnip Racing", number: 57, color: "#a2917f", share: 0.61, wide: 1.35 },
@@ -56,6 +54,8 @@ export const COMPUTER_CARS = Object.freeze([
   { name: "Pit Lane Pigeons", number: 91, color: "#9aa0a8", share: 0.71, wide: 1.4 },
   { name: "Teapot Racing", number: 95, color: "#93907d", share: 0.59, wide: 1.6 },
 ])
+/** Each computer car leaves its slot this many seconds after the car in the slot ahead could: a field that gets away in order, not on top of itself. */
+export const REACTION_S = 0.12
 /** Their pace, as all four attributes at once: from a little slower than the standard car to about the reference build (four tables in the zone, no upgrades), which still beats them all. */
 export const COMPUTER_PACE = Object.freeze([0.994, 1.037])
 
