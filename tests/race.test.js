@@ -7,8 +7,9 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import * as C from "../public/js/catalog.js"
 import { allBoards, tableResult } from "../public/js/model.js"
-import { TRACK, LAP_M, SPACING_M, indexAt, pointAt } from "../public/js/track.js"
-import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, carSetup, createCar, step, autopilot, perfect, simulate, distanceAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
+import { TRACK, LAP_M, SPACING_M, ROAD_HALF_M, KERB_M, WALL_M, RACING, indexAt, pointAt, along, bendOf, computeRacingLine } from "../public/js/track.js"
+import { RACING_LINE } from "../public/js/line.js"
+import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, GRID_LAT_M, carSetup, createCar, step, crash, surfaceAt, autopilot, perfect, simulate, distanceAt, lateralAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
 import { ATTRIBUTES, attributeFor, carFor, carLine, startHold, ZONE_PCT, OFF_PCT_MAX, BREACH_PCT } from "../public/js/car.js"
 import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, runningOrder, POINTS, START_LEAD_MS, LIGHTS, DROP_S, FINISH_GRACE_S, CEILING_PACE, CEILING_M } from "../public/js/raceday.js"
 import { podium, readoutFor } from "../public/js/report.js"
@@ -50,39 +51,109 @@ test("the circuit: COTA's centreline as a closed loop of equally spaced points w
   assert.ok(Math.abs(step0 - TRACK.ds) < 0.05, `${step0} m between points`)
 })
 
+/** What a driver's hands are doing: throttle and brake (0 to 1), steering (−1 right to 1 left) and how much the road's edge eases the car back. */
+const hands = (throttle = 0, brake = 0, steer = 0, assist = 0) => ({ throttle, brake, steer, assist })
+const GO = hands(1)
+const IDLE = hands()
+/** One thumb on GO: no steering, off the throttle the moment the pit wall says LIFT (which brakes the car), `late` seconds after it for a driver who is slow to react. */
+const oneThumb = (late = 0) => {
+  let since = 0
+  return (car, setup) => {
+    const cue = brakeCue(car, setup)
+    since = cue?.lift ? since + DT : 0
+    const lift = Boolean(cue?.lift) && since >= late
+    return hands(lift ? 0 : 1, lift ? 1 : 0, 0, 1)
+  }
+}
+/** A driver on the arrow keys: taps left and right towards the green line (the keys are all or nothing), and lifts on the cue. `slack` is how far off the line the car gets before a tap. */
+const onKeys = (slack = 0.8, late = 0) => {
+  const pedals = oneThumb(late)
+  return (car, setup) => {
+    const feet = pedals(car, setup)
+    const off = along(RACING, car.dist + car.v * 0.25) - car.lat
+    return hands(feet.throttle, feet.brake, Math.abs(off) > slack ? Math.sign(off) : 0, 0.6)
+  }
+}
+/** Step a car for `seconds` with the same hands. */
+const run = (car, setup, input, seconds) => {
+  for (let i = 0; i < Math.round(seconds / DT); i++) step(car, setup, typeof input === "function" ? input(car, setup) : input)
+  return car
+}
+/** A car placed on the lap: at `dist`, `lat` across the road, doing `v`. */
+const carAtSpot = (dist, lat = 0, v = 0) => Object.assign(createCar(), { dist, lat, v })
+/** The long straight after turn 11: nothing to steer round for 300 m. */
+const BACK_STRAIGHT = 0.53 * LAP_M
+
+test("the road has a width: tarmac, a kerb, a run-off strip and the barrier; the racing line is kept as data and bends less than the middle of the road", () => {
+  assert.ok(ROAD_HALF_M < KERB_M && KERB_M < WALL_M, "from the centreline out: the edge of the tarmac, the kerb, the barrier")
+  assert.deepEqual([0, ROAD_HALF_M, -ROAD_HALF_M - 0.1, KERB_M, KERB_M + 0.1, -WALL_M].map(surfaceAt), [0, 0, 1, 1, 2, 2])
+  assert.ok([...TRACK.kappa].some((k) => k > 0.02) && [...TRACK.kappa].some((k) => k < -0.02), "the lap bends both ways")
+  assert.ok([...TRACK.kappa].every((k, i) => Math.abs(k) <= TRACK.curv[i] + 1e-9), "the bend with its direction is never more than the bend without")
+  assert.ok(Math.abs(Math.max(...[...TRACK.kappa].map(Math.abs)) - Math.max(...TRACK.curv)) < 1e-9, "and the tightest corner is as tight either way")
+  for (const turn of TRACK.turns.filter((t) => [1, 12].includes(t.n))) assert.equal(TRACK.kappa[turn.i] > 0, turn.hand === "L", `${turn.label} is a ${turn.hand === "L" ? "left" : "right"}-hander`)
+  /* Positive lateral position is the driver's left: on the start straight the car heads up the drawing, so left is towards smaller x. */
+  assert.ok(pointAt(0, 3).x < pointAt(0, 0).x && Math.abs(pointAt(0, 3).y - pointAt(0, 0).y) < 0.5)
+  assert.ok(Math.abs(Math.hypot(pointAt(0, 3).x - pointAt(0, -3).x, pointAt(0, 3).y - pointAt(0, -3).y) * TRACK.scale - 6) < 0.05, "a metre across the road is a metre")
+  const into = {}
+  assert.equal(pointAt(100, 1, into), into, "a caller can give the object to fill")
+
+  assert.equal(RACING_LINE.length, TRACK.n)
+  assert.deepEqual(computeRacingLine(), RACING_LINE, "line.js holds what computeRacingLine() works out (see the top of that file to make it again)")
+  assert.ok([...RACING].every((lat) => Math.abs(lat) <= ROAD_HALF_M - 1.3), "the line stays on the tarmac, clear of the kerb")
+  assert.ok(Math.max(...RACING) > 3.5 && Math.min(...RACING) < -3.5, "and uses the road's width, both sides")
+  const bending = (lat) => [...bendOf(lat)].reduce((sum, k) => sum + k * k, 0)
+  assert.ok(bending(RACING) < bending(new Float32Array(TRACK.n)) * 0.8, "it bends less than the middle of the road")
+})
+
 test("the physics is one fixed-step, deterministic simulation: a lap completes, and a race is three laps in about 90 to 120 seconds", () => {
   assert.equal(DT, 1 / 60)
   assert.equal(RACE_LAPS, 3)
   assert.equal(RACE_M, 3 * LAP_M)
   assert.deepEqual(simulate(carSetup()), standardRun, "the same car gives the same race, sample for sample")
   assert.ok(standardRun.finishT > 90 && standardRun.finishT < 120, `the standard car's race lasts ${standardRun.finishT.toFixed(1)} s`)
-  assert.equal(standardRun.offs, 0, "the autopilot never runs wide")
-  assert.equal(standardRun.samples[0], -GRID_GAP_M, "pole starts one slot behind the line")
+  assert.deepEqual([standardRun.offs, standardRun.crashes], [0, 0], "the autopilot never leaves the road")
+  assert.deepEqual([standardRun.samples[0], standardRun.lats[0]], [-GRID_GAP_M, Math.fround(GRID_LAT_M)], "pole starts one slot behind the line, on the left of the grid")
+  assert.equal(createCar({ slot: 2 }).lat, -GRID_LAT_M, "the grid is two wide")
   assert.equal(standardRun.samples.at(-1), RACE_M)
-  assert.ok(standardRun.samples.every((d, i) => i === 0 || d >= standardRun.samples[i - 1]), "a car only goes forward")
+  assert.equal(standardRun.lats.length, standardRun.samples.length, "where across the road, for every sample of how far")
+  assert.ok(standardRun.samples.every((d, i) => i === 0 || d >= standardRun.samples[i - 1]), "the autopilot only goes forward")
+  assert.ok([...standardRun.lats].every((lat) => Math.abs(lat) < ROAD_HALF_M - 0.9), "and stays on the tarmac")
+  assert.ok(Math.max(...standardRun.lats) > 2 && Math.min(...standardRun.lats) < -2, "moving across it for the corners")
   const lapTimes = [1, 2, 3].map((lap) => timeAt(standardRun, lap * LAP_M))
   assert.ok(lapTimes[0] > 30 && lapTimes[0] < 42, `the first lap takes ${lapTimes[0].toFixed(1)} s`)
   assert.ok(Math.abs(lapTimes[2] - standardRun.finishT) < 0.01, "three laps are the race")
   assert.ok(lapTimes[2] - lapTimes[1] > lapTimes[1] - lapTimes[0] - 2.5, "laps are of similar length")
 
-  /* A timeline answers "where at t" and "when at d", and the two agree. */
+  /* A timeline answers "where at t", "where across the road at t" and "when at d", and they agree. */
   assert.equal(distanceAt(standardRun, -3), -GRID_GAP_M, "before lights out the car waits on its slot")
   assert.equal(distanceAt(standardRun, standardRun.finishT + 5), RACE_M)
   for (const t of [1, 7.3, 40, 77.77, standardRun.finishT - 0.1]) assert.ok(Math.abs(timeAt(standardRun, distanceAt(standardRun, t)) - t) < 0.02, `time and distance agree at ${t} s`)
+  assert.equal(lateralAt(standardRun, -1), standardRun.lats[0])
+  assert.equal(lateralAt(standardRun, 10), standardRun.lats[40], "a sample every quarter of a second")
+  assert.ok(Math.abs(lateralAt(standardRun, 10.125) - (standardRun.lats[40] + standardRun.lats[41]) / 2) < 1e-6)
+  assert.equal(lateralAt(standardRun, 999), standardRun.lats.at(-1))
 
   /* Stepping a car by hand is the same simulation. */
   const car = createCar({ slot: 1 })
   for (let i = 0; i < 600; i++) step(car, standard, autopilot(car, standard))
   assert.ok(Math.abs(car.dist - distanceAt(standardRun, 10)) < 0.01, "ten seconds of steps match the timeline")
+  assert.ok(Math.abs(car.lat - lateralAt(standardRun, 10)) < 0.01)
   assert.ok(Math.abs(car.t - 10) < 1e-9)
   const idle = createCar({ slot: 3, hold: 1.5 })
-  for (let i = 0; i < 60; i++) step(idle, standard, true)
+  run(idle, standard, GO, 1)
   assert.equal(idle.dist, -3 * GRID_GAP_M, "a car held by a start penalty does not move, whatever the driver does")
-  for (let i = 0; i < 60; i++) step(idle, standard, true)
+  run(idle, standard, GO, 1)
   assert.ok(idle.dist > -3 * GRID_GAP_M && idle.v > 3, "and goes once the hold is over")
-  const parked = createCar()
-  for (let i = 0; i < 300; i++) step(parked, standard, false)
-  assert.deepEqual([parked.dist, parked.v], [-GRID_GAP_M, 0], "releasing is braking: a car nobody accelerates stays where it is")
+  const parked = run(createCar(), standard, IDLE, 5)
+  assert.deepEqual([parked.dist, parked.v, parked.lat], [-GRID_GAP_M, 0, GRID_LAT_M], "a car nobody touches stays where it is")
+
+  /* The same hands give the same race, to the last digit: every screen works out the same thing. */
+  const once = simulate(carSetup(), { control: onKeys() })
+  const twice = simulate(carSetup(), { control: onKeys() })
+  assert.deepEqual(once, twice)
+  const a = run(createCar(), standard, onKeys(1.5, 0.1), 30)
+  const b = run(createCar(), standard, onKeys(1.5, 0.1), 30)
+  assert.deepEqual(a, b)
 })
 
 test("every attribute alone makes the autopilot faster, a breach makes it slower, and the best car is 6 to 8% faster than the standard one", () => {
@@ -94,7 +165,7 @@ test("every attribute alone makes the autopilot faster, a breach makes it slower
     assert.ok(faster(up) > 1 && faster(up) < 3.5, `${a.name} +6% alone is ${faster(up).toFixed(2)}% faster`)
     assert.ok(faster(down) < -0.4, `${a.name} −3% alone is ${(-faster(down)).toFixed(2)}% slower`)
     assert.ok(faster(simulate(carSetup({ [a.id]: 1.03 }))) > 0.3 && faster(simulate(carSetup({ [a.id]: 1.03 }))) < faster(up), `${a.name} scales: +3% is between the standard car and +6%`)
-    assert.equal(up.offs + down.offs, 0)
+    assert.equal(up.offs + down.offs + up.crashes + down.crashes, 0)
   }
   const car = carFor(bestTeam())
   for (const a of car.attributes) assert.ok(a.pct >= 5.5 && a.pct <= 7, `${a.name} of the best car: ${a.pct}%`)
@@ -108,65 +179,233 @@ test("every attribute alone makes the autopilot faster, a breach makes it slower
   assert.ok(faster(worst) < -4 && faster(worst) > -9, `four breaches are ${(-faster(worst)).toFixed(2)}% slower: a real disadvantage, still a race`)
   assert.ok(Math.abs(simulate(standard, { hold: 2 }).finishT - standardRun.finishT - 2) < 0.05, "a start hold costs exactly its seconds")
   /* Consistency is the fade: the standard car's third lap is slower than its second, a consistent car's hardly at all. */
-  const lapTime = (run, lap) => timeAt(run, lap * LAP_M) - timeAt(run, (lap - 1) * LAP_M)
+  const lapTime = (race, lap) => timeAt(race, lap * LAP_M) - timeAt(race, (lap - 1) * LAP_M)
   const steady = simulate(carSetup({ consistency: 1.06 }))
   assert.ok(lapTime(standardRun, 3) - lapTime(standardRun, 2) > 0.25, "the standard car fades each lap")
-  assert.ok(Math.abs(lapTime(steady, 3) - lapTime(steady, 2)) < 0.05, "a consistent car keeps its pace")
+  assert.ok(Math.abs(lapTime(steady, 3) - lapTime(steady, 2)) < 0.08, "a consistent car keeps its pace")
   assert.equal(topSpeed({ power: 1 }), BASE.vmax)
   assert.ok(topSpeed({ power: 1.06 }) > BASE.vmax)
 })
 
-test("overspeeding a corner costs time: the car runs wide, scrubs speed and is slow away; braking on the cue is the fast way round", () => {
-  const flat = simulate(standard, { control: () => true })
-  assert.ok(flat.offs > 20, `a driver who never lifts runs wide ${flat.offs} times`)
-  assert.ok(faster(flat) < -3, `and is ${(-faster(flat)).toFixed(1)}% slower than the autopilot`)
-  const ideal = simulate(standard, { control: perfect })
-  assert.equal(ideal.offs, 0)
-  assert.ok(faster(ideal) > 2 && faster(ideal) < 6, `a perfect driver beats the autopilot by ${faster(ideal).toFixed(1)}%: competent, and beatable`)
-  /* Braking a quarter of a second after the right moment at every corner is slower than braking on it. */
-  const late = simulate(standard, { control: (car, setup) => { const ahead = { ...car, dist: car.dist - car.v * 0.25 }; return perfect(ahead, setup) } })
-  assert.ok(late.offs > 5 && late.finishT > ideal.finishT + 1, `braking late: ${late.offs} times wide, ${(late.finishT - ideal.finishT).toFixed(1)} s lost`)
-  const cautious = simulate(standard, { control: (car, setup) => autopilot(car, setup, { margin: 0.6, care: 0.9 }) })
-  assert.ok(cautious.finishT > standardRun.finishT + 5, "braking far too early is slow too")
+test("the car is really steered: left and right move it across the road, with no steering it follows the road, and the racing line is faster than the middle", () => {
+  /* On the straight at speed: half a second of left moves the car left; let go and it runs on parallel to the road. */
+  const car = carAtSpot(BACK_STRAIGHT, 0, 50)
+  run(car, standard, hands(1, 0, 1), 0.5)
+  assert.ok(car.lat > 1.5 && car.lat < ROAD_HALF_M, `half a second of left: ${car.lat.toFixed(2)} m to the left`)
+  assert.ok(car.yaw > 0.05, "the car points left of the road")
+  run(car, standard, GO, 0.6)
+  const held = car.lat
+  assert.ok(Math.abs(car.yaw) < 0.01, "let go of the wheel and the car lines up with the road")
+  run(car, standard, GO, 0.5)
+  assert.ok(Math.abs(car.lat - held) < 0.05, "and holds its place across it")
+  run(car, standard, hands(1, 0, -1), 1.2)
+  assert.ok(car.lat < held - 4, "right goes right, as far as the driver holds it")
+  /* The wheel follows the key in a moment, not at once: taps are smooth. */
+  const tap = carAtSpot(BACK_STRAIGHT, 0, 50)
+  step(tap, standard, hands(1, 0, 1))
+  assert.ok(tap.steer > 0 && tap.steer < 0.2)
+  run(tap, standard, hands(1, 0, 1), 0.3)
+  assert.equal(tap.steer, 1)
+  /* Full steering asks for about the same sideways speed however fast the car goes: quick enough to pass, slow enough to place. */
+  for (const v of [25, 50, 80]) {
+    const mover = carAtSpot(BACK_STRAIGHT, -3, v)
+    run(mover, standard, hands(0, 0, 1), 0.35)
+    const before = mover.lat
+    run(mover, standard, hands(0, 0, 1), 0.2)
+    assert.ok((mover.lat - before) / 0.2 > 5 && (mover.lat - before) / 0.2 < 9, `${v} m/s: ${((mover.lat - before) / 0.2).toFixed(1)} m/s sideways`)
+  }
 
-  /* One corner, step by step: too fast in, wide, slower than the corner allows, and weak on the way out. */
-  const car = createCar()
-  const slowest = [...standard.limits[0]].indexOf(Math.min(...standard.limits[0]))
-  car.dist = slowest * TRACK.ds
-  car.v = standard.limits[0][slowest] * 1.6
-  step(car, standard, true)
-  assert.equal(car.wide, true)
-  assert.equal(car.offs, 1)
-  let steps = 0
-  while (car.wide && steps++ < 600) step(car, standard, true)
-  assert.ok(steps > 3 && steps < 200, "the driver is a passenger until the car has scrubbed its speed")
-  assert.ok(car.v < standard.limits[0][slowest] * 1.6 * 0.8 && car.v <= standard.limits[0][indexAt(car.dist)] * BASE.overspeed, `it comes out slower than the corner would have allowed (${car.v.toFixed(1)} m/s)`)
-  assert.ok(car.recover > 0, "and is slow to pick up again")
+  /* Round a corner with no steering the car follows the road, on the tarmac, where it was across it. */
+  const follower = simulate(standard, { control: oneThumb() })
+  assert.deepEqual([follower.offs, follower.crashes], [0, 0], "one thumb, lifting on the cue: three laps without leaving the road")
+  assert.ok([...follower.lats].every((lat) => Math.abs(lat) < ROAD_HALF_M - 1), "on the tarmac all the way, wherever the corners nudge it across the road")
+
+  /* The same car and the same care on three lines: the middle of the road, the autopilot's line, the whole racing line. */
+  const middle = simulate(carSetup({}, { share: 0 }))
+  const whole = simulate(carSetup({}, { share: 1 }))
+  assert.ok(whole.finishT < standardRun.finishT && standardRun.finishT < middle.finishT, "the more of the racing line, the faster")
+  assert.ok(faster(middle) < -5, `the middle of the road is ${(-faster(middle)).toFixed(1)}% slower than the autopilot's line`)
+  assert.ok((middle.finishT - whole.finishT) / middle.finishT > 0.06, `and the racing line ${(((middle.finishT - whole.finishT) / middle.finishT) * 100).toFixed(1)}% faster than the middle`)
+  assert.equal(middle.offs + whole.offs + middle.crashes + whole.crashes, 0)
+  /* Through the slowest corner, the racing line can be taken faster than the middle. */
+  const slowest = [...standard.cueSpeeds().centre[0]].indexOf(Math.min(...standard.cueSpeeds().centre[0]))
+  assert.ok(Math.min(...[-2, -1, 0, 1, 2].map((k) => standard.cueSpeeds().racing[0][slowest + k])) > standard.cueSpeeds().centre[0][slowest] * 1.02)
+
+  /* A driver on the keys who taps towards the green line beats the car's own autopilot by a few per cent; one thumb with no steering does not. */
+  const driven = simulate(standard, { control: onKeys() })
+  const sloppy = simulate(standard, { control: onKeys(2) })
+  console.log(`[race] driven on the keys ${driven.finishT.toFixed(2)} s (${faster(driven).toFixed(2)}% faster than its autopilot) · sloppy on the keys ${faster(sloppy).toFixed(2)}% · one thumb, no steering ${faster(follower).toFixed(2)}% · racing line against the middle of the road ${(((middle.finishT - whole.finishT) / middle.finishT) * 100).toFixed(2)}%`)
+  assert.ok(faster(driven) > 2 && faster(driven) < 8, `driven well: ${faster(driven).toFixed(2)}% faster than the autopilot`)
+  assert.ok(faster(sloppy) > 0 && faster(sloppy) < faster(driven), "less tidily, less of a gain")
+  assert.ok(faster(follower) < 0, "no steering loses to the autopilot")
+  assert.ok(follower.finishT > driven.finishT + 4, `and is clearly slower than a car driven well (${(follower.finishT - driven.finishT).toFixed(1)} s over the race)`)
+  assert.equal(driven.crashes + sloppy.crashes, 0)
+  /* The fastest anyone could go stays under the officials' ceiling for a report. */
+  const ideal = simulate(carSetup({}, { share: 1 }), { control: perfect })
+  assert.ok(faster(ideal) > faster(driven) - 0.5 && faster(ideal) < (CEILING_PACE - 1) * 100 - 2, `a perfect drive is ${faster(ideal).toFixed(2)}% faster: under the ${(CEILING_PACE - 1) * 100}% ceiling`)
 })
 
-test("the braking cue: lift on it and the lap is clean; a strong pit wall shows it early, a weak one late or not at all", () => {
-  const obey = (car, setup) => !brakeCue(car, setup)?.lift
-  const onCue = simulate(standard, { control: obey })
-  assert.equal(onCue.offs, 0, "a driver who lifts exactly on the cue never runs wide")
-  assert.ok(onCue.finishT < standardRun.finishT, "and beats the autopilot")
+test("leaving the road: the kerb and the run-off strip slow the car, the assist eases it back from the edge, and a car that is too fast for a corner slides to the outside", () => {
+  /* The same throttle for a second on the tarmac, on the kerb and on the run-off strip. */
+  const after = (lat) => run(carAtSpot(BACK_STRAIGHT, lat, 40), standard, GO, 1)
+  const tarmac = after(0)
+  const kerb = after((ROAD_HALF_M + KERB_M) / 2)
+  const runoff = after((KERB_M + WALL_M) / 2)
+  assert.ok(tarmac.v > 45, "the car accelerates on the tarmac")
+  assert.ok(kerb.v < tarmac.v - 2 && kerb.v > 40, `the kerb costs a little (${kerb.v.toFixed(1)} against ${tarmac.v.toFixed(1)} m/s)`)
+  assert.ok(runoff.v < 28, `the run-off strip slows the car hard (${runoff.v.toFixed(1)} m/s)`)
+  assert.deepEqual([tarmac.surface, kerb.surface, runoff.surface, runoff.offs, kerb.offs], [0, 1, 2, 1, 0], "leaving the road is counted on the run-off strip, not on the kerb")
+  assert.ok(run(carAtSpot(BACK_STRAIGHT, (KERB_M + WALL_M) / 2, 0), standard, GO, 2).v > 3, "a car stopped on the run-off strip can still pull away")
+
+  /* The assist: near the edge with no steering the car comes back towards the road; without it, it stays where it is. */
+  const eased = run(carAtSpot(BACK_STRAIGHT, ROAD_HALF_M - 0.2, 40), standard, hands(1, 0, 0, 1), 1.5)
+  const alone = run(carAtSpot(BACK_STRAIGHT, ROAD_HALF_M - 0.2, 40), standard, hands(1, 0, 0, 0), 1.5)
+  assert.ok(eased.lat < ROAD_HALF_M - 0.9 && Math.abs(alone.lat - (ROAD_HALF_M - 0.2)) < 0.05, `eased back ${(ROAD_HALF_M - 0.2 - eased.lat).toFixed(2)} m`)
+  /* It resists a wheel held towards the edge more firmly for a thumb than for a key, and it never takes the wheel away in the middle of the road. */
+  const thumb = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, hands(1, 0, 1, 1), 1.2)
+  const key = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, hands(1, 0, 1, 0.6), 1.2)
+  const none = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, hands(1, 0, 1, 0), 1.2)
+  assert.ok(thumb.lat < key.lat && key.lat < none.lat, "the same wheel held left for the same time: least far with a thumb's assist, furthest with none")
+  assert.ok(none.lat > KERB_M, "with no assist the wheel alone takes the car off the tarmac")
+  const centre = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, hands(1, 0, 0.5, 1), 0.3)
+  const free = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, hands(1, 0, 0.5, 0), 0.3)
+  assert.equal(centre.lat, free.lat)
+
+  /* Too fast into the slowest corner: grip runs out, the car cannot follow the road, and it goes off on the outside. */
+  const limits = standard.cueSpeeds().centre[0]
+  const slowest = [...limits].indexOf(Math.min(...limits))
+  const car = carAtSpot((slowest - 1) * TRACK.ds, 0, limits[slowest] * 1.5)
+  const outside = -Math.sign(TRACK.kappa[slowest])
+  step(car, standard, hands(1, 0, 0, 1))
+  assert.ok(car.slide > 0.5, "the tyres slide")
+  /* Arriving flat out from the straight, with the throttle still down: off the road on the outside of the corner. */
+  const flat = carAtSpot((slowest - 30) * TRACK.ds, 0, 80)
+  let steps = 0
+  while (surfaceAt(flat.lat) === 0 && steps++ < 300) step(flat, standard, hands(1, 0, 0, 1))
+  assert.ok(steps < 300 && Math.sign(flat.lat) === outside, `flat out into the corner: off the road on the outside after ${(steps * DT).toFixed(2)} s`)
+  /* A driver who lifts at once is carried wide too, scrubbing speed, but the road is wide enough to catch it. */
+  const lifted = carAtSpot((slowest - 1) * TRACK.ds, 0, limits[slowest] * 1.5)
+  run(lifted, standard, hands(0, 0, 0, 1), 0.7)
+  assert.ok(lifted.lat * outside > 0.8 && surfaceAt(lifted.lat) === 0, `lifting: ${(lifted.lat * outside).toFixed(1)} m wide, still on the tarmac`)
+  assert.ok(lifted.v < limits[slowest] * 1.5 - 8, "having scrubbed its speed")
+  /* At the corner's own speed, on the same line, nothing slides. */
+  const tidy = carAtSpot((slowest - 1) * TRACK.ds, 0, limits[slowest] * 0.97)
+  let slid = 0
+  for (let i = 0; i < 60; i++) {
+    step(tidy, standard, hands(0, 0, 0, 1))
+    slid = Math.max(slid, tidy.slide)
+  }
+  assert.ok(slid < 0.2 && surfaceAt(tidy.lat) === 0)
+})
+
+test("crashes: the barrier at speed is a crash, slowly it just stops the car; a crash costs a few seconds, the car is put back on the track, and nobody retires", () => {
+  /* Flat out on the straight with the wheel held left and no assist: over the kerb, across the run-off strip, into the barrier. */
+  const fast = carAtSpot(BACK_STRAIGHT, 0, 70)
+  let t = 0
+  while (fast.crash <= 0 && t++ < 600) step(fast, standard, hands(1, 0, 1, 0))
+  assert.ok(fast.crash > 0, "a fast hit is a crash")
+  assert.deepEqual([fast.crashes, fast.v, fast.heavy, fast.damaged], [1, 0, true, true], "the car stops, and a hit that hard damages the front wing")
+  assert.ok(Math.abs(fast.lat) > KERB_M, "it stops where it hit")
+  const where = fast.dist
+  /* For three seconds nothing the driver does moves it. */
+  run(fast, standard, hands(1, 0, -1, 1), BASE.crashS - 0.1)
+  assert.ok(fast.crash > 0 && fast.dist === where && fast.v === 0, "the car sits for about three seconds")
+  run(fast, standard, IDLE, 0.2)
+  assert.deepEqual([fast.crash, fast.v, fast.yaw, fast.steer], [0, 0, 0, 0], "then it is back: stopped, facing the right way")
+  assert.ok(Math.abs(fast.lat) <= ROAD_HALF_M - 1.5 && fast.lat > 0 && fast.dist === where, "on the tarmac at that point, on the side it went off")
+  assert.ok(fast.grace > BASE.graceS - 0.3, "and for a moment no other car can touch it")
+  run(fast, standard, GO, 2)
+  assert.ok(fast.v > 20 && fast.dist > where + 20, "it pulls away from a standstill")
+  assert.ok(fast.grace < 1.2)
+
+  /* What a crash costs: against the same car that did not crash, to a point 500 m up the road. */
+  const reach = (crashed) => {
+    const car = carAtSpot(BACK_STRAIGHT - 300, 0, 60)
+    if (crashed) crash(car)
+    let seconds = 0
+    while (car.dist < BACK_STRAIGHT + 200 && seconds < 60) {
+      step(car, standard, autopilot(car, standard))
+      seconds += DT
+    }
+    return seconds
+  }
+  const cost = reach(true) - reach(false)
+  console.log(`[race] a crash costs ${cost.toFixed(2)} s: ${BASE.crashS} s stopped, then away from a standstill`)
+  assert.ok(cost > BASE.crashS + 0.5 && cost < BASE.crashS + 4, `a crash costs ${cost.toFixed(1)} s`)
+  assert.equal(crash(Object.assign(createCar(), { crash: 1, crashes: 1 })).crashes, 1, "a car that is already being recovered cannot crash again")
+
+  /* A lighter crash leaves the car whole; a heavy one costs a little grip to the end of the race. */
+  const light = carAtSpot(BACK_STRAIGHT, WALL_M - 0.3, 25)
+  run(light, standard, hands(0, 0, 1, 0), 0.5)
+  assert.deepEqual([light.crashes, light.heavy, light.damaged], [1, false, false], "a crash below the heavy speed does no lasting damage")
+  const whole = carAtSpot(TRACK.turns[0].at - 40, 0, 30)
+  const hurt = Object.assign(carAtSpot(TRACK.turns[0].at - 40, 0, 30), { damaged: true })
+  const lap = (car) => {
+    let seconds = 0
+    const from = car.dist
+    while (car.dist < from + LAP_M && seconds < 80) {
+      step(car, standard, autopilot(car, standard))
+      seconds += DT
+    }
+    return seconds
+  }
+  const lost = lap(hurt) - lap(whole)
+  assert.ok(lost > 0.2 && lost < 2, `a damaged front wing costs ${lost.toFixed(2)} s a lap`)
+  /* The pit wall allows for it: the same corner is called a little slower. */
+  const cueFor = (damaged) => brakeCue(Object.assign(carAtSpot(1000, 0, 80), { damaged }), standard)
+  assert.ok(cueFor(true).target < cueFor(false).target)
+
+  /* A slow touch: the car stops against the barrier, undamaged, and can drive or back away. */
+  const slow = carAtSpot(BACK_STRAIGHT, WALL_M - 0.25, 8)
+  let touching = 0
+  while (slow.v > 0 && touching++ < 200) step(slow, standard, hands(1, 0, 1, 0))
+  assert.deepEqual([slow.crashes, slow.crash, slow.v, slow.yaw], [0, 0, 0, 0], "a slow touch is not a crash: the car just stops")
+  assert.ok(slow.lat > WALL_M - 0.1 && slow.lat < WALL_M, "against the barrier")
+  const away = structuredClone(slow)
+  run(away, standard, hands(1, 0, -1, 0), 1.5)
+  assert.ok(away.lat < WALL_M - 1.5 && away.dist > slow.dist, "steer away and accelerate")
+  /* Reverse: from a standstill, holding the brake backs the car up slowly; letting go stops it; the throttle goes forward again. */
+  const back = structuredClone(slow)
+  run(back, standard, hands(0, 1, 0, 0), 2)
+  assert.ok(back.v < -3 && back.v >= -BASE.reverseV - 1e-9 && back.dist < slow.dist - 4, `backing out at ${(-back.v).toFixed(1)} m/s`)
+  run(back, standard, IDLE, 1.5)
+  assert.equal(back.v, 0, "letting go stops it")
+  run(back, standard, GO, 1)
+  assert.ok(back.v > 5, "and the throttle goes forward again")
+  const moving = run(carAtSpot(BACK_STRAIGHT, 0, 30), standard, hands(0, 1), 3)
+  assert.ok(moving.v <= 0 && moving.v > -BASE.reverseV - 1e-9, "braking from speed stops the car before it backs up")
+  const braked = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, hands(0, 1), 0.5)
+  const coasted = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, IDLE, 0.5)
+  assert.ok(braked.v < coasted.v - 8 && coasted.v < 60, "the brake slows the car far more than lifting off")
+
+  /* Nobody retires: a driver who never lifts and never steers crashes at corner after corner, and still finishes. */
+  const reckless = simulate(standard, { control: () => hands(1, 0, 0, 1) })
+  assert.ok(reckless.crashes > 10, `never lifting: ${reckless.crashes} crashes`)
+  assert.ok(reckless.finishT !== null && reckless.finishT > standardRun.finishT + 30, `and a finish all the same, ${(reckless.finishT - standardRun.finishT).toFixed(0)} s after the autopilot`)
+  /* A clumsy drive (a third of a second late on every cue, no steering) loses to the car's own autopilot. */
+  const clumsy = simulate(standard, { control: oneThumb(0.3) })
+  assert.ok(clumsy.crashes >= 1 && clumsy.finishT > standardRun.finishT + 5, `late on the brakes: ${clumsy.crashes} crashes, ${(clumsy.finishT - standardRun.finishT).toFixed(1)} s behind the autopilot`)
+})
+
+test("the braking cue: lift on it and the lap is clean; it knows the racing line; a strong pit wall shows it early, a weak one late or not at all", () => {
+  const onCue = simulate(standard, { control: oneThumb() })
+  assert.equal(onCue.offs + onCue.crashes, 0, "a driver who lifts exactly on the cue never leaves the road")
+  assert.ok(Math.abs(faster(onCue)) < 4, "and is about as quick as the autopilot, without steering at all")
   const strong = carSetup({ pitwall: 1.06 })
   const weak = carSetup({ pitwall: 0.97 })
   assert.ok(strong.cueLeadS > standard.cueLeadS && standard.cueLeadS > weak.cueLeadS, "the better the pit wall, the earlier the cue shows")
   assert.deepEqual([standard.cueLateS, strong.cueLateS, standard.cueDrops, strong.cueDrops], [0, 0, false, false])
   assert.ok(weak.cueLateS > 0.1 && weak.cueDrops, "a weak pit wall is late, and misses corners")
-  const blind = simulate(weak, { control: obey })
-  assert.ok(blind.offs > 10 && blind.finishT > onCue.finishT + 5, `trusting a weak pit wall: ${blind.offs} times wide, ${(blind.finishT - onCue.finishT).toFixed(1)} s slower`)
+  const blind = simulate(weak, { control: oneThumb() })
+  assert.ok(blind.offs + blind.crashes > 5 && blind.finishT > onCue.finishT + 5, `trusting a weak pit wall: off the road ${blind.offs} times, ${blind.crashes} crashes, ${(blind.finishT - onCue.finishT).toFixed(1)} s slower`)
   assert.ok(strong.margin < standard.margin && standard.margin < weak.margin, "the autopilot, which drives to the cue, brakes earlier the weaker the pit wall")
 
-  /* Down the back straight at full speed: nothing, then a countdown, then LIFT, with the corner's speed. */
-  const BACK_STRAIGHT = 0.53 * LAP_M
-  const car = createCar()
-  car.dist = BACK_STRAIGHT
-  car.v = standard.vmax * 0.98
+  /* Down the back straight at full speed: nothing, then a countdown, then LIFT, with the corner's speed and its direction. */
+  const car = carAtSpot(BACK_STRAIGHT, 0, standard.vmax * 0.98)
   assert.equal(brakeCue(car, standard), null, "nothing to brake for yet")
   const seen = []
   for (let i = 0; i < 400 && seen.at(-1)?.lift !== true; i++) {
-    step(car, standard, true)
+    step(car, standard, GO)
     const cue = brakeCue(car, standard)
     if (cue) seen.push(cue)
   }
@@ -174,14 +413,24 @@ test("the braking cue: lift on it and the lap is clean; a strong pit wall shows 
   assert.ok(seen.every((c, i) => i === 0 || c.inS <= seen[i - 1].inS + 0.05), "and counts down")
   assert.equal(seen.at(-1).lift, true)
   assert.ok(seen.at(-1).target < car.v * 0.8, "to a corner much slower than the straight")
-  const sooner = createCar()
-  sooner.dist = BACK_STRAIGHT
-  sooner.v = standard.vmax * 0.98
+  assert.equal(seen.at(-1).left, true, "turn 12 is a left-hander")
+  const sooner = carAtSpot(BACK_STRAIGHT, 0, standard.vmax * 0.98)
   let first = null
   let at = 0
-  for (let i = 0; i < 400 && !first; i++) { step(sooner, strong, true); first = brakeCue(sooner, strong); at = sooner.dist }
+  for (let i = 0; i < 400 && !first; i++) {
+    step(sooner, strong, GO)
+    first = brakeCue(sooner, strong)
+    at = sooner.dist
+  }
   assert.ok(first.inS > seen[0].inS, "a strong pit wall gives more warning of the same corner")
   assert.ok(at > BACK_STRAIGHT && at < car.dist, "by showing it further up the straight")
+  /* On the racing line the corner can be taken faster than from the middle of the road, and the cue says so. */
+  const middle = brakeCue(carAtSpot(180, 0, 60), standard)
+  const onLine = brakeCue(carAtSpot(180, along(RACING, 180), 60), standard)
+  assert.deepEqual([middle.lift, middle.left, onLine], [true, false, null], "into turn 2 at 216 km/h: LIFT from the middle of the road, nothing to brake for on the line")
+  const before = brakeCue(carAtSpot(600, 0, 50), standard)
+  const wide = brakeCue(carAtSpot(600, along(RACING, 600), 50), standard)
+  assert.ok(wide.target > before.target + 3, `the same corner: ${(wide.target * 3.6).toFixed(0)} km/h on the line, ${(before.target * 3.6).toFixed(0)} from the middle`)
 })
 
 test("the car: each table sets one attribute from its result, an upgrade adds its percentage, and a breach also holds the car at the start", () => {

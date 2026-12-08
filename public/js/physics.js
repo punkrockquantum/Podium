@@ -63,7 +63,7 @@ export const BASE = Object.freeze({
   heavyV: 40, // m/s: a crash faster than this damages the front wing
   crashS: 3, // seconds the car sits after a crash before it is put back on the track
   graceS: 3, // seconds after a recovery during which other cars cannot touch this one
-  damageGrip: 0.96, // share of grip left with a damaged front wing, to the end of the race
+  damageGrip: 0.94, // share of grip left with a damaged front wing, to the end of the race
   reverseV: 5, // m/s backwards, from a standstill with the brake held
   reverseAccel: 7, // m/s² towards that
 })
@@ -77,6 +77,8 @@ export const topSpeed = ({ power = 1 } = {}) => BASE.vmax * (1 + GAIN.vmax * (po
 const lapOf = (dist) => clamp(Math.floor(dist / LAP_M), 0, RACE_LAPS - 1)
 /** The most the car may point away from the road's direction at a speed: less the faster it goes, so full steering always asks for about the same sideways speed. */
 const yawLimit = (v) => Math.min(BASE.yawMax, BASE.sideways / Math.max(Math.abs(v), 1))
+/** A damaged front wing takes this much off every corner's speed: the pit wall's cue and the autopilot both allow for it. */
+const DAMAGED_PACE = Math.sqrt(BASE.damageGrip)
 /** Where the autopilot may place the car: on the tarmac, clear of the kerb. */
 const LINE_MAX_M = ROAD_HALF_M - 1.2
 
@@ -218,7 +220,7 @@ export function step(car, setup, input) {
   else if (throttle > 0) a = setup.accel * setup.factors[lap] * (1 - (car.v / setup.vmax) ** 2) * throttle * (surface === 2 ? BASE.runoffPower : 1)
   else a = -Math.sign(car.v) * BASE.coast
   if (car.v > 0) a -= (surface === 2 ? BASE.runoffDrag * Math.min(1, car.v / 12) : surface === 1 ? BASE.kerbDrag : 0) + BASE.slideScrub * car.slide
-  const next = car.v + a * DT
+  const next = Math.max(car.v + a * DT, -BASE.reverseV)
   /* Braking and coasting stop at a standstill; only holding the brake from there backs the car up. */
   car.v = (car.v > 0 && next < 0) || (car.v < 0 && next > 0 && throttle === 0) ? 0 : next
 
@@ -261,7 +263,7 @@ export function autopilot(car, setup, { margin = setup.margin, care = BASE.care 
     target = Math.min(target, env[indexAt(car.dist + Math.min(x, reach))])
     if (x >= reach) break
   }
-  const go = car.v < target * care
+  const go = car.v < target * care * (car.damaged ? DAMAGED_PACE : 1)
   AUTO.throttle = go ? 1 : 0
   AUTO.brake = go ? 0 : 1
   /* Point along the line, and a little towards it when the car is off it. */
@@ -352,7 +354,8 @@ export function brakeCue(car, setup) {
   const v = Math.max(car.v, 1)
   /* How much of the racing line's extra speed this car can count on: all of it on the line, none three metres off it. */
   const on = clamp(1 - Math.abs(car.lat - along(RACING, car.dist)) / 3, 0, 1)
-  const env = (i) => centre[lap][i] + on * (racing[lap][i] - centre[lap][i])
+  const pace = car.damaged ? DAMAGED_PACE : 1
+  const env = (i) => (centre[lap][i] + on * (racing[lap][i] - centre[lap][i])) * pace
   /* A slow link reports late: the cue works from where the car was `cueLateS` ago, so its moment to lift comes that much after the right one. */
   const from = car.dist - setup.cueLateS * v
   const reach = Math.ceil(((setup.cueLeadS + setup.cueLateS) * v) / ds) + 1
