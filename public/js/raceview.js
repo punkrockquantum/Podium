@@ -193,12 +193,12 @@ function renderRaceElsewhere() {
   lapBox.textContent = "RACE"
   sub.dataset.phase = "race"
   sub.textContent = `The ${C.FINALE.race} is on, on the main host.`
-  app.replaceChildren(el("div", { class: "panel elsewhere", id: "raceElsewhere" },
+  app.replaceChildren(el("div", { class: "workspace-single" }, el("div", { class: "panel elsewhere", id: "raceElsewhere" },
     el("h2", {}, "The race is on"),
     el("p", {}, "This computer is linked to a main host, and the race is run and shown live there. The podium and the readouts appear here when it is classified."),
     qrImage(`${mainHostOf(state)}/race.html`, "QR code: the race on the main host"),
     el("p", { class: "muted" }, `${hostLabel(mainHostOf(state))}/race.html`),
-    mainHostLinks()))
+    mainHostLinks())))
 }
 
 function runRacePanel() {

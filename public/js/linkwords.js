@@ -1,5 +1,5 @@
 /**
- * The words for the link between this computer's game and a main host (README, section 9): one
+ * The words for the link between this computer's game and a main host (README, "Linked games"): one
  * wording for the indicator on every screen and for the launcher window. `link` is the `link` part
  * of the game state; a game that cannot be linked (a cloud host) has none.
  */
@@ -24,6 +24,8 @@ export function linkWords(link) {
   if (!link) return null
   const at = hostLabel(link.host)
   if (!link.host) {
+    /* A computer that others are linked to is the main host: its own screens say so. */
+    if (link.heard) return { tone: "ok", text: `Main host: ${link.heard} linked computer${link.heard === 1 ? " sends its" : "s send their"} results here`, more: "This computer runs the event: the timer, the teams, the race and restart are in its Host controls, and its Projector is the big screen." }
     return { tone: "off", text: "Not linked: results stay on this computer", more: link.problem ? `The main host address could not be used (${link.problem}).` : "This game is played on this computer only. To send its results to a main host, the organiser sets the main host's address in Host controls." }
   }
   const n = link.pending || 0

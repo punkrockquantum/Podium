@@ -16,7 +16,7 @@
  * running it directly (`node server.mjs`) opens a port. A cloud host imports `createApp`, passes its
  * own `store` and calls `handle` itself (cloud/worker.mjs).
  *
- * Linked games (README, section 9): several computers each run the game, and one of them (or the
+ * Linked games (README, "Linked games"): several computers each run the game, and one of them (or the
  * cloud host) is the main host the event is run from. `POST /api/sync` is the main host's side.
  * The linked computer's side is `app.link`, driven by the loop in link.mjs, which only
  * `node server.mjs` starts: nothing in `createApp` uses a timer or the network.
@@ -442,6 +442,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
   let wire = { status: "new", detail: "", version: 0, session: 0, later: "", pinRefused: false }
   /** Set by the link loop (link.mjs): called when there is something new to send. */
   let onChange = null
+  /** On a main host that is someone's laptop: the addresses changes have arrived from, so its own screens can say that it is one. In memory only. */
+  const heard = new Set()
   /* The address this computer's link was made through has changed (the file, the variable): the next answer starts the link afresh. */
   if (linkable && hostNow() !== (state.sync.via || "")) state.sync.full = true
   /** True while changes made here are kept for the main host: linked, and past the first answer (until then everything here is sent). */
@@ -469,7 +471,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     const host = hostNow()
     const sync = state.sync
     const common = { host, source: fixed.host ? fixed.source : host ? "Host controls" : "", editable: !fixed.host, problem: fixed.error ? `${fixed.source}: ${fixed.error}` : "", game: sync.game }
-    if (!host) return { ...common, status: "off" }
+    if (!host) return { ...common, status: "off", heard: heard.size }
     return { ...common, status: wire.status, detail: wire.detail, pending: sync.full ? opsFromState().length : sync.queue.length, later: wire.later, pinRefused: wire.pinRefused, moved: sync.moved, notes: sync.notes }
   }
 
@@ -1201,6 +1203,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
           results.push(result)
         }
       }
+      /* The first changes from a new address: this computer's own screens then say it is a main host. */
+      if (linkable && done.changed && !heard.has(clientIp(req)) && heard.size < 64) heard.add(clientIp(req))
       if (done.changed) bump()
       return sendText(res, 200, `{"ok":true,"known":${known},"results":${JSON.stringify(results)},"later":${JSON.stringify(later)},"state":${stateText()}}`)
     },
@@ -1226,6 +1230,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     "POST /api/host/reset": (req, res) => {
       if (requireHost(req, res)) return
       state = { ...blankState(), sync: { ...blankSync(), host: state.sync.host } }
+      heard.clear()
       teamCreates.clear()
       gridActions.clear()
       bump()

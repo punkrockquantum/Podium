@@ -304,6 +304,8 @@ function renderLink() {
   const save = () => (input.value.trim() ? set(input.value, "Linking to the main host") : toast("Type the main host's address first"))
   input.addEventListener("keydown", (e) => e.key === "Enter" && save())
   const status = el("p", { class: "link-status", id: "linkStatus" }, el("i", {}), words.text)
+  /* Other computers are linked to this one: it is the main host, and is not offered a main host of its own. */
+  if (!link.host && link.heard) return el("div", { class: "panel wide link-panel", id: "linkPanel", "data-tone": words.tone }, el("h2", {}, "Main host"), status, el("p", { class: "small", id: "linkMore" }, words.more))
   if (!link.host) {
     return el("div", { class: "panel wide link-panel", id: "linkPanel", "data-tone": words.tone }, el("h2", {}, "Main host"), status,
       el("p", { class: "small muted" }, "Several computers, one event? Run the game on each, and link each one to the main host: everything teams do here then goes there, and the main host's game comes here. Type the main host's address (the organiser has it). With no address, this computer runs its own game."),

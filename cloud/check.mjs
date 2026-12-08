@@ -72,6 +72,18 @@ if (flags.has("--expect-team")) {
 }
 const live = await call("/api/race/live")
 check(live.status === 200 && typeof live.json?.on === "boolean", "the live race endpoint answers")
+/* A main host for linked computers: an empty batch is answered with the whole game; one stamped with another game is not applied. */
+const linked = Boolean((await call("/api/state")).json?.link?.host)
+if (linked) {
+  console.log("this game is itself linked to a main host, so it cannot be one: the main-host checks are skipped")
+} else {
+  const game = (await call("/api/state")).json.id
+  const sync = await call("/api/sync", { game, ops: [] })
+  check(sync.status === 200 && sync.json?.known === true && sync.json?.state?.id === game, "it can be a main host: POST /api/sync answers with the game")
+  const stale = await call("/api/sync", { game: "another-game", ops: [{ op: "team", ref: "xcheck01", name: "Stale Laptop" }] })
+  check(stale.status === 200 && stale.json?.known === false && !stale.json.state.teams.some((t) => t.name === "Stale Laptop"), "a computer holding another game cannot add to this one")
+  check((await call("/api/sync", { game, ops: [{ op: "reset" }] })).status === 400, "a change it does not know is refused")
+}
 if (flags.has("--keep")) {
   console.log(`left the team "${TEAM}" in the game`)
 } else if (team) {

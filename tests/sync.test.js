@@ -1,5 +1,5 @@
 /**
- * Linked games (README, section 9): several computers each run the game, and one main host holds
+ * Linked games (README, "Linked games"): several computers each run the game, and one main host holds
  * the event. Here a main host and its linked computers are wired together with a stand-in for
  * `fetch`: no network, no ports, no timers. The main host is the plain server, as a cloud host
  * runs it; the linked computers are built as `node server.mjs` builds them.
@@ -870,6 +870,9 @@ test("a linked computer that is made the main host keeps the game: the others ca
   assert.equal(b.app.getState().id, idOnB, "the same game: nobody on the second computer has to choose their team again")
   assert.deepEqual(a.app.getState().teams[0].choices, { ...pick("compute"), location: "colo" }, "and its waiting choice reached the new main host")
   assert.equal(phaseOf(await stateOf(b.app)), "play")
+  assert.deepEqual([a.info().status, a.info().heard], ["off", 1], "the new main host's own screens say that it is one")
+  assert.equal(linkWords(a.info()).text, "Main host: 1 linked computer sends its results here")
+  assert.equal(linkWords({ host: "", status: "off", heard: 4 }).text, "Main host: 4 linked computers send their results here")
   /* A computer still holding some other game is not so lucky: it adopts, and uploads nothing. */
   const stranger = await laptop(net, { address: "10.0.0.13", host: "" })
   stranger.app.getState().sync.game = "some-other-game"
@@ -1167,7 +1170,7 @@ test("standalone is unchanged: a game that is not linked asks nobody anything, k
   }
   await solo.sync()
   assert.equal(net.calls.length, 0, "and a game that is not linked never asks anyone anything")
-  assert.deepEqual((await stateOf(solo.app)).link, { host: "", source: "", editable: true, problem: "", game: null, status: "off" })
+  assert.deepEqual((await stateOf(solo.app)).link, { host: "", source: "", editable: true, problem: "", game: null, status: "off", heard: 0 })
   /* An address in main-host.txt that cannot be used is said, not guessed at. */
   const typo = await laptop(net, { host: { host: "", source: "main-host.txt", error: "Type the main host's whole address" } })
   assert.deepEqual([typo.info().status, typo.info().problem], ["off", "main-host.txt: Type the main host's whole address"])

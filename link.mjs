@@ -1,5 +1,5 @@
 /**
- * Linked games, the loop on a linked computer (README, section 9): send the changes made here to
+ * Linked games, the loop on a linked computer (README, "Linked games"): send the changes made here to
  * the main host as they happen, and otherwise ask it every few seconds whether anything is new.
  * The game logic is in server.mjs (`app.link`); this file is the only place with a timer and an
  * outgoing request, and only `node server.mjs` loads it. A cloud host never does.
