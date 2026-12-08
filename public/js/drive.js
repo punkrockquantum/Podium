@@ -1,20 +1,23 @@
 /**
- * The driver's page: one member of each team drives the car the team built. One control, learnable
- * in ten seconds: hold anywhere (or hold Space) to accelerate, release to brake. The car steers
- * itself; a braking cue from the pit wall says when to lift.
+ * The driver's page: one member of each team drives the car the team built, and really drives it.
+ * On a keyboard: Up accelerates, Down brakes (and reverses from a standstill), Left and Right
+ * steer; W, A, S, D do the same and Space accelerates. On a touch screen: a steering pad under the
+ * left thumb, GO over BRAKE under the right, and touching anywhere else accelerates too. With no
+ * steering the car follows the road, so a first-timer can finish; using the whole road is faster.
+ * A braking cue from the pit wall says when to lift, and lifting on it brakes the car.
  *
- * This browser simulates its own car with the shared physics (physics.js), reports its position a
+ * This browser simulates its own car with the shared physics (physics.js), reports where it is a
  * few times a second, and draws everyone else from the live snapshot those reports return. Without
  * the seat it watches the team's car instead. Before the start the driver can practise.
  */
-import * as C from "/js/catalog.js"
-import { TRACK, LAP_M, pointAt } from "/js/track.js"
-import { carSetup, createCar, step, autopilot, brakeCue, DT, RACE_M, RACE_LAPS } from "/js/physics.js"
+import { TRACK, LAP_M, RACING, ROAD_HALF_M, KERB_M, WALL_M, pointAt } from "/js/track.js"
+import { BASE, carSetup, createCar, step, autopilot, brakeCue, timeAt, lateralAt, DT, RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M } from "/js/physics.js"
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
-import { runningOrder, LIGHTS } from "/js/raceday.js"
+import { runningOrder, timelineFor, LIGHTS } from "/js/raceday.js"
 import { raceTime } from "/js/report.js"
-import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, button, patchSlot, setText, qrImage, WORDS, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
+import { drawCar, carMark, carIcon } from "/js/f1car.js"
+import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, patchSlot, setText, qrImage, WORDS, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
 
 installErrorLogging("driver")
 
@@ -23,7 +26,7 @@ const app = document.getElementById("app")
 const view = document.getElementById("driveView")
 const road = document.getElementById("road")
 const mini = document.getElementById("miniMap")
-const hud = Object.fromEntries(["hudPos", "hudOf", "hudLap", "hudGap", "hudSpeed", "lights", "cue", "cueWord", "cueSub", "cueBar", "driveNote", "driveExit"].map((id) => [id, document.getElementById(id)]))
+const hud = Object.fromEntries(["hudPos", "hudOf", "hudLap", "hudGap", "hudSpeed", "lights", "cue", "cueWord", "cueSub", "cueBar", "driveNote", "driveExit", "padSteer", "padKnob", "padPedals", "padGo", "padBrake"].map((id) => [id, document.getElementById(id)]))
 document.getElementById("tools").replaceChildren(instructionsButton("driver"))
 
 /** How often the driver's browser reports (and reads the live race), and how often a spectator reads it. */
@@ -32,6 +35,10 @@ const WATCH_MS = 300
 /** If the page falls this far behind the race clock (a hidden tab), the autopilot drives the gap, as the server's does. */
 const CATCH_UP_S = 0.5
 const KMH = 3.6
+/** Cars are drawn a little larger than life, so a thumb-sized car is easy to follow on a phone. */
+const CAR_SCALE = 1.35
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x))
 
 let state = null
 let offset = 0
@@ -47,11 +54,11 @@ let practising = false
 let snap = null
 let lastSend = 0
 let refused = 0
+/** The furthest this car has reported: backing out of a barrier never sends it backwards to the officials. */
+let reported = -Infinity
 /** When the game last answered this page during the race: a driver whose connection drops is told so. */
 let lastAnswer = Date.now()
 const LOST_MS = 2500
-/** Where each car was last drawn, so cars glide between snapshots. */
-const shown = new Map()
 
 const toast = (text) => {
   const node = el("div", { class: "toast" }, text)
@@ -78,23 +85,103 @@ const watcher = watchState((next, off) => {
   render()
 })
 
-/* ------------------------------------------------------------ the one control */
+/* ------------------------------------------------------------ the controls: keys, and thumbs */
 
-const input = { pointers: new Set(), space: false, get down() { return this.pointers.size > 0 || this.space } }
-const onView = (e) => !view.classList.contains("hidden") && !e.target.closest?.("button, a")
+const CODES = { go: ["ArrowUp", "KeyW", "Space"], brake: ["ArrowDown", "KeyS"], left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"] }
+const CONTROL_KEYS = new Set(Object.values(CODES).flat())
+/** The keys held down, and what the thumbs are doing: steering (−1 right to 1 left), GO, BRAKE, and any touch elsewhere on the view (which accelerates). */
+const keysDown = new Set()
+const pad = { steer: 0, steerId: null, pedalId: null, go: false, brake: false, anywhere: new Set() }
+const keyHeld = (action) => {
+  const codes = CODES[action]
+  for (let i = 0; i < codes.length; i++) if (keysDown.has(codes[i])) return true
+  return false
+}
+/** A touch screen shows the pads; a keyboard and a mouse do not need them. */
+let touch = matchMedia("(pointer: coarse)").matches
+const showPads = () => document.body.classList.toggle("touch-drive", touch)
+showPads()
+
+/** What the driver is asking of the car right now: one object, filled again every step. */
+const INPUT = { throttle: 0, brake: 0, steer: 0, assist: 0 }
+function readInput(cue) {
+  const go = keyHeld("go") || pad.go || pad.anywhere.size > 0
+  const brake = keyHeld("brake") || pad.brake
+  INPUT.throttle = go ? 1 : 0
+  INPUT.brake = brake ? 1 : 0
+  /* Lift when the pit wall says LIFT and the car brakes for you: one thumb, or Space alone, still gets round. */
+  if (!go && !brake && cue?.lift && mine && mine.v > 0.5) INPUT.brake = 1
+  INPUT.steer = clamp((keyHeld("left") ? 1 : 0) - (keyHeld("right") ? 1 : 0) + pad.steer, -1, 1)
+  /* The edge of the road eases a thumb back more firmly than a key. */
+  INPUT.assist = touch ? 1 : 0.6
+  return INPUT
+}
+
+const viewOpen = () => !view.classList.contains("hidden")
+function steerFrom(e) {
+  const box = hud.padSteer.getBoundingClientRect()
+  const x = clamp((e.clientX - (box.left + box.width / 2)) / (box.width * 0.36), -1, 1)
+  pad.steer = -x
+  hud.padKnob.style.transform = `translateX(${(x * box.width * 0.36).toFixed(1)}px)`
+}
+function pedalFrom(e) {
+  const box = hud.padPedals.getBoundingClientRect()
+  const brake = e.clientY > box.top + box.height * 0.6
+  pad.go = !brake
+  pad.brake = brake
+  hud.padGo.classList.toggle("on", pad.go)
+  hud.padBrake.classList.toggle("on", pad.brake)
+}
+function releasePointer(id) {
+  if (id === pad.steerId) {
+    pad.steerId = null
+    pad.steer = 0
+    hud.padKnob.style.transform = ""
+  }
+  if (id === pad.pedalId) {
+    pad.pedalId = null
+    pad.go = false
+    pad.brake = false
+    hud.padGo.classList.remove("on")
+    hud.padBrake.classList.remove("on")
+  }
+  pad.anywhere.delete(id)
+}
 view.addEventListener("pointerdown", (e) => {
-  if (!onView(e)) return
-  input.pointers.add(e.pointerId)
+  if (!viewOpen() || e.target.closest?.("button, a")) return
+  if (e.pointerType === "touch" && !touch) {
+    touch = true
+    showPads()
+  }
+  const on = e.target.closest?.(".pad")
+  if (on === hud.padSteer) {
+    pad.steerId = e.pointerId
+    steerFrom(e)
+  } else if (on === hud.padPedals) {
+    pad.pedalId = e.pointerId
+    pedalFrom(e)
+  } else pad.anywhere.add(e.pointerId)
   e.preventDefault()
 })
-for (const type of ["pointerup", "pointercancel", "pointerleave"]) window.addEventListener(type, (e) => input.pointers.delete(e.pointerId))
-window.addEventListener("blur", () => { input.pointers.clear(); input.space = false })
+window.addEventListener("pointermove", (e) => {
+  if (e.pointerId === pad.steerId) steerFrom(e)
+  else if (e.pointerId === pad.pedalId) pedalFrom(e)
+})
+for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, (e) => releasePointer(e.pointerId))
+function releaseAll() {
+  keysDown.clear()
+  releasePointer(pad.steerId)
+  releasePointer(pad.pedalId)
+  pad.anywhere.clear()
+}
+window.addEventListener("blur", releaseAll)
 window.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" || view.classList.contains("hidden")) return
-  input.space = true
+  if (!CONTROL_KEYS.has(e.code) || !viewOpen() || e.metaKey || e.ctrlKey || e.altKey) return
+  keysDown.add(e.code)
+  /* The arrow keys and Space drive the car: they never scroll the page. */
   e.preventDefault()
 })
-window.addEventListener("keyup", (e) => { if (e.code === "Space") input.space = false })
+window.addEventListener("keyup", (e) => keysDown.delete(e.code))
 /* While driving nothing may scroll, zoom, select or open a menu under the driver's thumb. */
 for (const type of ["touchmove", "gesturestart", "contextmenu", "selectstart", "dblclick"]) view.addEventListener(type, (e) => e.preventDefault(), { passive: false })
 
@@ -134,18 +221,42 @@ async function seat(action) {
   }
 }
 
+const keycap = (label, cls = "") => el("kbd", { class: `keycap ${cls}`.trim() }, label)
+/** The controls for the device in the driver's hands: the arrow keys drawn for a keyboard, the thumb pads for a touch screen. */
+function controlsCard() {
+  if (touch) {
+    return el("div", { class: "controls-card touch", id: "controlsTouch" },
+      el("div", { class: "controls-phone", "aria-hidden": "true" },
+        el("span", { class: "controls-pad steer" }, "◀  ▶"), el("span", { class: "controls-pad go" }, "GO"), el("span", { class: "controls-pad brake" }, "BRAKE")),
+      el("ul", { class: "controls-list" },
+        el("li", {}, el("b", {}, "Right thumb: "), "hold ", el("b", {}, "GO"), " to accelerate, slide down to ", el("b", {}, "BRAKE"), "."),
+        el("li", {}, el("b", {}, "Left thumb: "), "slide left and right to steer."),
+        el("li", {}, el("b", {}, "One hand? "), "GO alone gets you round: the car follows the road. Steering is what makes it fast.")))
+  }
+  return el("div", { class: "controls-card keys", id: "controlsKeys" },
+    el("div", { class: "controls-keys", "aria-hidden": "true" },
+      el("div", { class: "keys-row" }, keycap("↑")),
+      el("div", { class: "keys-row" }, keycap("←"), keycap("↓"), keycap("→"))),
+    el("ul", { class: "controls-list" },
+      el("li", {}, keycap("↑"), " accelerate  ", keycap("↓"), " brake, and reverse from a standstill"),
+      el("li", {}, keycap("←"), " ", keycap("→"), " steer"),
+      el("li", { class: "muted" }, "W A S D do the same, and Space accelerates.")))
+}
+
 function renderLobby(t) {
-  if (shape !== `lobby:${t.id}`) {
-    shape = `lobby:${t.id}`
+  if (shape !== `lobby:${t.id}:${touch}`) {
+    shape = `lobby:${t.id}:${touch}`
     app.replaceChildren(el("div", { class: "workspace-single" },
       el("section", { class: "panel drive-lobby", id: "driveLobby" },
-        el("div", { class: "hub-team" }, el("i", { style: `background:${t.color}` }), el("h2", { id: "driveTeam" }, t.name),
+        el("div", { class: "hub-team" }, carIcon({ color: t.color, mark: carMark(t), width: 92 }), el("h2", { id: "driveTeam" }, t.name),
           el("a", { class: "btn small-btn quiet link-btn", href: "/station.html", id: "backToHub" }, WORDS.teamHub)),
         el("div", { id: "seatSlot" }),
+        el("h3", {}, "How to drive"),
+        controlsCard(),
         el("ol", { class: "drive-how", id: "driveHow" },
-          el("li", {}, el("b", {}, "Hold anywhere"), " (or hold Space) to accelerate. ", el("b", {}, "Release to brake.")),
-          el("li", {}, "The car steers itself. Every corner has a speed: arrive too fast and the car runs wide and loses time."),
-          el("li", {}, "When the pit wall says ", el("b", {}, "LIFT"), ", let go. Three laps. Most seconds found starts on pole.")),
+          el("li", {}, "Every corner has a speed. When the pit wall says ", el("b", {}, "LIFT"), ", lift off: the car brakes for you."),
+          el("li", {}, "Too fast and the car slides wide, over the kerb and into the barrier. A crash costs about three seconds; nobody is out of the race."),
+          el("li", {}, "The green line on the road is the fast way round: out wide, in to the corner, out wide again. Three laps.")),
         el("h3", {}, "Your car"), el("div", { id: "carSlot" }))))
   }
   const seatHeld = Boolean(state.seats?.[t.id])
@@ -173,7 +284,7 @@ function renderResult(t) {
   shape = key
   const time = raceTime(row?.time)
   app.replaceChildren(el("div", { class: "workspace-single" }, el("section", { class: "panel drive-lobby", id: "driveResult" },
-    el("div", { class: "hub-team" }, el("i", { style: `background:${t.color}` }), el("h2", {}, t.name)),
+    el("div", { class: "hub-team" }, carIcon({ color: t.color, mark: carMark(t), width: 92 }), el("h2", {}, t.name)),
     row ? el("div", { class: "hub-stats" },
       el("div", { class: "hub-stat big" }, el("b", { id: "resultPos" }, `P${row.position}`), el("span", {}, `of ${state.race.result.classification.length} in the race`)),
       el("div", { class: "hub-stat" }, el("b", {}, time), el("span", {}, row.driver ? "driven" : "on autopilot")),
@@ -181,20 +292,154 @@ function renderResult(t) {
     el("a", { class: "btn primary big-btn link-btn", id: "readoutLink", href: `/race.html?team=${encodeURIComponent(t.id)}` }, "Open your readout"))))
 }
 
+/* ------------------------------------------------------------ the field: every car on the track, as this page draws it */
+
+/** The circuit in game metres: the centreline and the racing line. */
+const N = TRACK.n
+const CX = Float32Array.from(TRACK.xs, (x) => x * TRACK.scale)
+const CY = Float32Array.from(TRACK.ys, (y) => y * TRACK.scale)
+const RX = Float32Array.from(CX, (x, i) => x + TRACK.nx[i] * RACING[i])
+const RY = Float32Array.from(CY, (y, i) => y + TRACK.ny[i] * RACING[i])
+const SPOT = { x: 0, y: 0, heading: 0 }
+/** Where a car at `dist` along the lap and `lat` across the road is, in game metres (into SPOT). */
+function spot(dist, lat) {
+  pointAt(dist, lat, SPOT)
+  SPOT.x *= TRACK.scale
+  SPOT.y *= TRACK.scale
+  return SPOT
+}
+
+/**
+ * Every car on the track as this page draws it: its grid entry, where it is (distance, lateral
+ * position), how fast, whether it has finished, crashed or is being driven. This browser's own car
+ * comes from its own physics; the others glide towards where the live snapshot says they are.
+ * The list is rebuilt only when the grid changes; each frame updates it in place.
+ */
+let field = []
+let fieldKey = ""
+let focus = null
+function buildField() {
+  const key = practising ? `practice:${teamId}` : `race:${state.race?.startsAt}:${state.race?.grid.length}`
+  if (key === fieldKey) return
+  fieldKey = key
+  const t = team()
+  const grid = practising ? [{ id: teamId, name: t?.name || "", color: t?.color || "#e10600", slot: 1, car: null, hold: 0 }] : state.race?.grid || []
+  field = grid.map((g) => ({ g, id: g.id, me: g.id === teamId, mark: carMark(g), d: -g.slot * GRID_GAP_M, lat: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, v: 0, f: null, mode: "a", crashed: false, yaw: 0, steer: 0, braking: false, line: null }))
+  focus = field.find((c) => c.me) || field[0] || null
+}
+
+/** A car on autopilot is where its own run puts it across the road: worked out one car a frame, the first time it is needed. */
+function nextLine() {
+  if (practising || !state.race) return
+  for (const c of field) {
+    if (c.line || (c.me && driving())) continue
+    c.line = timelineFor(c.g)
+    return
+  }
+}
+
+function updateField(now) {
+  buildField()
+  const age = snap ? Math.min(0.8, Math.max(0, (now - snap.now) / 1000)) : 0
+  for (const c of field) {
+    if (mine && c.me && (driving() || practising)) {
+      c.d = mine.dist
+      c.lat = mine.lat
+      c.v = mine.v
+      c.f = mine.finishT
+      c.yaw = mine.yaw
+      c.steer = mine.steer
+      c.crashed = mine.crash > 0
+      c.braking = INPUT.brake > 0 || (INPUT.throttle === 0 && mine.v > 1)
+      c.mode = "d"
+      continue
+    }
+    const s = snap?.cars?.find((x) => x.id === c.id)
+    if (!s) continue
+    const target = s.f !== null ? RACE_M : Math.min(RACE_M, s.d + s.v * Math.min(1, s.m === "d" ? age + Math.max(0, snap.t - (s.at ?? snap.t)) : age))
+    const was = c.d
+    c.d = Math.abs(target - c.d) > 60 ? target : c.d + (target - c.d) * 0.25
+    /* Across the road: where its driver says it is, or where its autopilot run has it at that distance. */
+    const side = s.l !== undefined ? s.l : c.line ? lateralAt(c.line, timeAt(c.line, c.d)) : c.lat
+    const before = c.lat
+    c.lat += (side - c.lat) * 0.25
+    c.yaw = c.d - was > 0.05 ? clamp((c.lat - before) / (c.d - was), -0.5, 0.5) : 0
+    c.braking = s.v < c.v - 0.4
+    c.v = s.v
+    c.f = s.f
+    c.mode = s.m
+    c.crashed = Boolean(s.x)
+  }
+}
+
+/* ------------------------------------------------------------ small effects: tyre marks, sparks, a shake */
+
+/** Tyre marks: the last few, as pairs of points in game metres. */
+const MARKS = 140
+const marks = new Float32Array(MARKS * 4)
+let markCount = 0
+let markHead = 0
+function addMark(x0, y0, x1, y1) {
+  const i = markHead * 4
+  marks[i] = x0
+  marks[i + 1] = y0
+  marks[i + 2] = x1
+  marks[i + 3] = y1
+  markHead = (markHead + 1) % MARKS
+  markCount = Math.min(MARKS, markCount + 1)
+}
+const SPARKS = Array.from({ length: 26 }, () => ({ x: 0, y: 0, vx: 0, vy: 0, life: 0 }))
+function burst(x, y, count = 18) {
+  let made = 0
+  for (const p of SPARKS) {
+    if (p.life > 0 || made >= count) continue
+    const a = (made / count) * Math.PI * 2 + made
+    const speed = 6 + (made % 5) * 3
+    p.x = x
+    p.y = y
+    p.vx = Math.cos(a) * speed
+    p.vy = Math.sin(a) * speed
+    p.life = 0.5 + (made % 3) * 0.12
+    made += 1
+  }
+}
+let shake = 0
+let flash = 0
+let lastMarkX = 0
+let lastMarkY = 0
+let marking = false
+/** After each step of this browser's car: what the driver should see and feel of it. */
+function feel(wasCrashed, wasSurface) {
+  if (mine.crash > 0 && !wasCrashed) {
+    const p = spot(mine.dist, mine.lat)
+    burst(p.x, p.y)
+    shake = 1
+    flash = 1
+  } else if (mine.surface === 1 && wasSurface !== 1) shake = Math.max(shake, 0.35)
+  /* Sliding tyres leave their marks. */
+  if (mine.slide > 0.25 && mine.crash <= 0) {
+    const p = spot(mine.dist - 1.6, mine.lat)
+    if (marking) addMark(lastMarkX, lastMarkY, p.x, p.y)
+    lastMarkX = p.x
+    lastMarkY = p.y
+    marking = true
+  } else marking = false
+}
+
 /* ------------------------------------------------------------ the driving view */
 
-const trackM = { xs: Float64Array.from(TRACK.xs, (x) => x * TRACK.scale), ys: Float64Array.from(TRACK.ys, (y) => y * TRACK.scale) }
-const ROAD_M = 13
 let miniBase = null
 
 function sizeCanvas() {
-  const ratio = Math.min(2, window.devicePixelRatio || 1)
+  /* Sharp on a high-density phone, without painting more pixels than an iPad already does. */
+  const ratio = Math.min(window.devicePixelRatio || 1, 3, Math.sqrt(4_200_000 / Math.max(1, road.clientWidth * road.clientHeight)))
   const w = Math.max(1, Math.round(road.clientWidth * ratio))
   const h = Math.max(1, Math.round(road.clientHeight * ratio))
   if (road.width !== w || road.height !== h) {
     road.width = w
     road.height = h
   }
+  return ratio
 }
 
 /** The whole circuit, once, for the corner map. */
@@ -208,7 +453,7 @@ function miniTrack() {
   g.translate(6, 6)
   g.scale(s, s)
   g.beginPath()
-  for (let i = 0; i <= TRACK.n; i++) g.lineTo(TRACK.xs[i % TRACK.n], TRACK.ys[i % TRACK.n])
+  for (let i = 0; i <= N; i++) g.lineTo(TRACK.xs[i % N], TRACK.ys[i % N])
   g.strokeStyle = "#8b93a3"
   g.lineWidth = 9
   g.lineJoin = "round"
@@ -217,124 +462,164 @@ function miniTrack() {
   return miniBase
 }
 
-/** Every car to draw: this browser's own car where the physics has it, the others gliding towards where the snapshot says they are. */
-function carsNow(now) {
-  const grid = state.race?.grid || []
-  const cars = []
-  const age = snap ? Math.min(0.8, Math.max(0, (now - snap.now) / 1000)) : 0
-  for (const g of grid) {
-    if (mine && g.id === teamId && (driving() || practising)) {
-      cars.push({ id: g.id, d: mine.dist, v: mine.v, f: mine.finishT, me: true, g })
-      continue
-    }
-    const c = snap?.cars?.find((x) => x.id === g.id)
-    const target = c ? (c.f !== null ? RACE_M : Math.min(RACE_M, c.d + c.v * Math.min(1, c.m === "d" ? age + Math.max(0, snap.t - (c.at ?? snap.t)) : age))) : -g.slot * 8
-    const prev = shown.get(g.id)
-    const d = prev === undefined || Math.abs(target - prev) > 60 ? target : prev + (target - prev) * 0.25
-    shown.set(g.id, d)
-    cars.push({ id: g.id, d, v: c?.v || 0, f: c?.f ?? null, me: g.id === teamId, g })
+/** A stretch of a line round the lap, as a path: points `from` to `to` counted from the point the camera is at. */
+function trace(g, xs, ys, i0, from, to) {
+  g.beginPath()
+  for (let k = from; k <= to; k++) {
+    const i = (((i0 + k) % N) + N) % N
+    g.lineTo(xs[i], ys[i])
   }
-  return cars
 }
+/** Dashes that stay where they are on the road while the camera moves: the pattern is anchored to the lap, not to the stretch being drawn. */
+const anchor = (g, i0, from, period) => { g.lineDashOffset = ((((i0 + from) * TRACK.ds) % period) + period) % period }
 
+let smoothZoom = 0
 function draw(now) {
-  sizeCanvas()
+  const ratio = sizeCanvas()
   const g = road.getContext("2d")
   const w = road.width
   const h = road.height
-  const cars = practising ? [{ id: teamId, d: mine.dist, v: mine.v, f: mine.finishT, me: true, g: { color: team()?.color || "#e10600", name: team()?.name || "" } }] : carsNow(now)
-  const me = cars.find((c) => c.me) || cars[0]
+  updateField(now)
   g.setTransform(1, 0, 0, 1, 0, 0)
-  g.fillStyle = "#0d1a12"
+  g.fillStyle = "#12261a"
   g.fillRect(0, 0, w, h)
-  if (!me) return { cars, cue: null, me: null }
-  const at = pointAt(me.d)
-  /* Closer in when slow, further out at speed: the faster the car, the more road ahead. */
-  const zoom = (Math.max(w, h) / 190) * (w > h ? 1.2 : 1) * (1 - 0.3 * Math.min(1, me.v / 88))
-  /* The car sits low on the screen pointing up: the road ahead fills the view. */
-  g.translate(w / 2, h * 0.72)
-  g.rotate(-at.heading - Math.PI / 2)
-  g.scale(zoom, zoom)
-  g.translate(-at.x * TRACK.scale, -at.y * TRACK.scale)
-  const i0 = Math.floor((((me.d / TRACK.ds) % TRACK.n) + TRACK.n) % TRACK.n)
-  const path = (from, to) => {
-    g.beginPath()
-    for (let k = from; k <= to; k++) {
-      const i = (((i0 + k) % TRACK.n) + TRACK.n) % TRACK.n
-      g.lineTo(trackM.xs[i], trackM.ys[i])
-    }
-  }
+  const me = focus
+  if (!me) return null
+  const at = spot(me.d, me.lat)
+  const cx = at.x
+  const cy = at.y
+  const heading = at.heading
+  /* The car sits low on the screen pointing up the road: higher where the thumb pads take the bottom of a phone. More road ahead the faster it goes. */
+  const carY = h * (touch ? (h > w ? 0.56 : 0.62) : 0.7)
+  const ahead = calm ? 60 : 40 + 44 * Math.min(1, Math.abs(me.v) / 88)
+  const zoom = clamp(carY / ahead, 3.2 * ratio, 11 * ratio)
+  smoothZoom = smoothZoom ? smoothZoom + (zoom - smoothZoom) * 0.08 : zoom
+  const jolt = calm ? 0 : shake
+  g.translate(w / 2 + (jolt ? Math.sin(now / 17) * jolt * 6 * ratio : 0), carY + (jolt ? Math.cos(now / 13) * jolt * 5 * ratio : 0))
+  g.rotate(-heading - Math.PI / 2)
+  g.scale(smoothZoom, smoothZoom)
+  g.translate(-cx, -cy)
+  const i0 = Math.floor((((me.d / TRACK.ds) % N) + N) % N)
+  const from = -14
+  const to = Math.min(N - 20, Math.ceil((ahead * 1.9 + 30) / TRACK.ds))
   g.lineJoin = "round"
-  g.lineCap = "round"
-  path(-40, 110)
-  g.strokeStyle = "#e8eaee"
-  g.lineWidth = ROAD_M + 1.6
+  g.lineCap = "butt"
+  /* From the outside in: the barrier, the run-off strip, the kerbs, the tarmac. */
+  trace(g, CX, CY, i0, from, to)
+  g.strokeStyle = "#c4cad4"
+  g.lineWidth = WALL_M * 2 + 1.1
   g.stroke()
-  g.strokeStyle = "#2b3038"
-  g.lineWidth = ROAD_M
+  g.strokeStyle = "#4c5340"
+  g.lineWidth = WALL_M * 2
   g.stroke()
-  /* The pit wall's braking zone, painted on the road from the point to lift. */
-  const cue = mine && !mine.finished && (driving() || practising) ? brakeCue(mine, setup) : null
-  if (cue) {
-    const from = Math.round((cue.inS * Math.max(mine.v, 1)) / TRACK.ds)
-    path(from, from + 8)
-    g.strokeStyle = cue.lift ? "rgba(239,68,68,0.9)" : "rgba(239,68,68,0.55)"
-    g.lineWidth = ROAD_M - 2
-    g.stroke()
-  }
-  g.setLineDash([5, 9])
-  path(-40, 110)
-  g.strokeStyle = "rgba(255,255,255,0.28)"
-  g.lineWidth = 0.5
+  g.strokeStyle = "#f3f4f6"
+  g.lineWidth = KERB_M * 2
+  g.stroke()
+  g.setLineDash([4, 4])
+  anchor(g, i0, from, 8)
+  g.strokeStyle = "#dc2626"
   g.stroke()
   g.setLineDash([])
-  /* The start and finish line. */
-  const line = pointAt(0)
-  g.save()
-  g.translate(line.x * TRACK.scale, line.y * TRACK.scale)
-  g.rotate(line.heading)
-  g.fillStyle = "#fff"
-  g.fillRect(-0.8, -ROAD_M / 2, 1.6, ROAD_M)
-  g.restore()
-  for (const c of cars) {
-    const p = pointAt(c.d)
-    const lane = ((c.g.slot || 1) % 2 ? -1 : 1) * 2.8
-    g.save()
-    g.translate(p.x * TRACK.scale, p.y * TRACK.scale)
-    g.rotate(p.heading)
-    /* Drawn larger than life, so a thumb-sized car is easy to follow on a phone. */
-    g.translate(0, lane)
-    g.scale(1.7, 1.7)
-    g.fillStyle = "#111"
-    g.fillRect(-2.0, -1.75, 1.3, 3.5)
-    g.fillRect(0.9, -1.75, 1.3, 3.5)
-    g.fillStyle = c.g.color
-    g.strokeStyle = c.me ? "#fff" : "#000"
-    g.lineWidth = c.me ? 0.5 : 0.3
-    g.beginPath()
-    g.roundRect(-2.6, -1.1, 5.4, 2.2, 0.9)
-    g.fill()
+  g.strokeStyle = "#2b3038"
+  g.lineWidth = ROAD_HALF_M * 2
+  g.stroke()
+  /* The pit wall's braking zone, painted on the road from the point to lift. */
+  const cue = mine && !mine.finished && mine.crash <= 0 && (driving() || practising) ? brakeCue(mine, setup) : null
+  if (cue) {
+    const start = Math.round((cue.inS * Math.max(mine.v, 1)) / TRACK.ds)
+    trace(g, CX, CY, i0, start, start + 7)
+    g.strokeStyle = cue.lift ? "rgba(239,68,68,0.55)" : "rgba(239,68,68,0.3)"
+    g.lineWidth = ROAD_HALF_M * 2
     g.stroke()
-    g.fillStyle = "rgba(0,0,0,0.55)"
-    g.fillRect(0.2, -0.6, 1.2, 1.2)
-    g.restore()
+  }
+  /* The middle of the road, and the fast way round. */
+  g.setLineDash([3, 9])
+  anchor(g, i0, from, 12)
+  trace(g, CX, CY, i0, from, to)
+  g.strokeStyle = "rgba(255,255,255,0.2)"
+  g.lineWidth = 0.3
+  g.stroke()
+  g.setLineDash([6, 6])
+  anchor(g, i0, from, 12)
+  trace(g, RX, RY, i0, from, to)
+  g.strokeStyle = "rgba(74,222,128,0.5)"
+  g.lineWidth = 0.55
+  g.stroke()
+  g.setLineDash([])
+  /* The start and finish line: two rows of squares across the road. */
+  const line = spot(0, 0)
+  g.save()
+  g.translate(line.x, line.y)
+  g.rotate(line.heading)
+  for (let k = 0; k < 11; k++) {
+    g.fillStyle = k % 2 ? "#111" : "#fff"
+    g.fillRect(-1, -ROAD_HALF_M + k, 1, 1)
+    g.fillStyle = k % 2 ? "#fff" : "#111"
+    g.fillRect(0, -ROAD_HALF_M + k, 1, 1)
+  }
+  g.restore()
+  /* Tyre marks. */
+  if (markCount) {
+    g.strokeStyle = "rgba(0,0,0,0.5)"
+    g.lineWidth = 1.5
+    g.beginPath()
+    for (let k = 0; k < markCount; k++) {
+      g.moveTo(marks[k * 4], marks[k * 4 + 1])
+      g.lineTo(marks[k * 4 + 2], marks[k * 4 + 3])
+    }
+    g.stroke()
+  }
+  /* The cars: everyone else first, this one on top. */
+  for (let pass = 0; pass < 2; pass++) {
+    for (const c of field) {
+      if ((c === me) !== (pass === 1)) continue
+      /* Only what is near enough to be on the screen. */
+      const gap = c.d - me.d
+      if (c !== me && (gap > ahead * 2 + 40 || gap < -60) && Math.abs(gap) < RACE_M) continue
+      const p = spot(c.d, c.lat)
+      g.save()
+      g.translate(p.x, p.y)
+      /* A crashed car spins where it stopped, unless motion is to be kept calm. */
+      const spin = c.crashed && !calm ? (c === me && mine ? (1 - mine.crash / BASE.crashS) * Math.PI * 3 : (now / 160) % (Math.PI * 2)) : 0
+      g.rotate(p.heading - c.yaw + spin)
+      g.scale(CAR_SCALE, CAR_SCALE)
+      drawCar(g, { color: c.g.color, mark: c.mark, steer: c.steer, braking: c.braking, damaged: c === me && Boolean(mine?.damaged), outline: c === me })
+      if (c.crashed) {
+        g.fillStyle = "rgba(190,190,190,0.5)"
+        g.beginPath()
+        g.arc(-1.4, 0.4, 1.3 + ((now / 90) % 3) * 0.3, 0, Math.PI * 2)
+        g.arc(0.6, -0.5, 1 + ((now / 70) % 3) * 0.3, 0, Math.PI * 2)
+        g.fill()
+      }
+      g.restore()
+    }
+  }
+  /* Sparks from a crash. */
+  g.fillStyle = "#ffd166"
+  for (const p of SPARKS) if (p.life > 0) g.fillRect(p.x - 0.25, p.y - 0.25, 0.5, 0.5)
+  /* A red edge to the screen for a moment after a crash, unless flashes are to be avoided. */
+  if (flash > 0.02 && !calm) {
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.strokeStyle = `rgba(239,68,68,${(flash * 0.7).toFixed(2)})`
+    g.lineWidth = 26 * ratio
+    g.strokeRect(0, 0, w, h)
   }
   /* The corner map: the whole circuit with every car on it. */
   const m = mini.getContext("2d")
   const base = miniTrack()
   m.clearRect(0, 0, mini.width, mini.height)
   m.drawImage(base.canvas, 0, 0)
-  for (const c of cars) {
-    const p = pointAt(c.d)
+  for (const c of field) {
+    const p = pointAt(c.d, 0, SPOT)
     m.beginPath()
-    m.arc(6 + p.x * base.s, 6 + p.y * base.s, c.me ? 5 : 3.5, 0, Math.PI * 2)
+    m.arc(6 + p.x * base.s, 6 + p.y * base.s, c === me ? 5 : 3.5, 0, Math.PI * 2)
     m.fillStyle = c.g.color
     m.fill()
-    m.lineWidth = c.me ? 2 : 1
-    m.strokeStyle = c.me ? "#fff" : "#000"
+    m.lineWidth = c === me ? 2 : 1
+    m.strokeStyle = c === me ? "#fff" : "#000"
     m.stroke()
   }
-  return { cars, cue, me }
+  return cue
 }
 
 function showLights(t) {
@@ -345,9 +630,10 @@ function showLights(t) {
   hud.lights.classList.toggle("go", t >= 0 && t < 1.2)
 }
 
-function showHud(frame, t) {
-  const { cars, cue, me } = frame
-  const order = runningOrder(cars.map((c) => ({ id: c.id, d: c.d, f: c.f })))
+/** The position and the gaps change slowly: they are worked out a few times a second, not on every frame. */
+let standingAt = 0
+function showStanding(me) {
+  const order = runningOrder(field)
   const row = order.find((c) => c.id === me?.id)
   setText(hud.hudPos, practising ? "Practice" : row ? `P${row.position}` : "P–")
   setText(hud.hudOf, practising ? "no one else on track" : `of ${order.length}`)
@@ -356,30 +642,65 @@ function showHud(frame, t) {
   const behind = row ? order[row.position] : null
   const gapS = (a, b) => (Math.abs(a.d - b.d) / Math.max(20, me?.v || 0)).toFixed(1)
   setText(hud.hudGap, practising || !row ? " " : ahead ? `−${gapS(ahead, row)} s to P${ahead.position}` : behind ? `+${gapS(row, behind)} s ahead` : " ")
-  setText(hud.hudSpeed, String(Math.round((me?.v || 0) * KMH)))
+}
+
+function showHud(cue, t) {
+  const me = focus
+  const stamp = performance.now()
+  if (stamp - standingAt > 150) {
+    standingAt = stamp
+    showStanding(me)
+  }
+  setText(hud.hudSpeed, String(Math.round(Math.abs(me?.v || 0) * KMH)))
   const active = Boolean(mine) && (driving() || practising) && !mine.finished && (practising || t >= 0)
-  const wide = active && mine.wide
-  hud.cue.classList.toggle("hidden", !(active && (cue || wide)))
-  hud.cue.classList.toggle("lift", Boolean(active && cue?.lift) && !wide)
-  hud.cue.classList.toggle("wide", Boolean(wide))
-  if (wide) {
-    setText(hud.cueWord, "WIDE!")
+  const crashed = active && mine.crash > 0
+  const sliding = active && !crashed && mine.slide > 0.3
+  const offRoad = active && !crashed && mine.surface === 2
+  const stuck = active && !crashed && Math.abs(mine.lat) > WALL_M - 0.6 && Math.abs(mine.v) < 2
+  const words = crashed || sliding || offRoad || stuck
+  hud.cue.classList.toggle("hidden", !(active && (cue || words)))
+  hud.cue.classList.toggle("lift", Boolean(active && cue?.lift) && !words)
+  hud.cue.classList.toggle("wide", Boolean(sliding || offRoad || stuck))
+  hud.cue.classList.toggle("crash", Boolean(crashed))
+  if (crashed) {
+    setText(hud.cueWord, "CRASH")
+    setText(hud.cueSub, `Back on the track in ${Math.max(1, Math.ceil(mine.crash))}${mine.damaged ? " · front wing damaged" : ""}`)
+    hud.cueBar.style.width = `${Math.round((1 - mine.crash / BASE.crashS) * 100)}%`
+  } else if (stuck) {
+    setText(hud.cueWord, "BARRIER")
+    setText(hud.cueSub, touch ? "Steer away and GO, or hold BRAKE to back out" : "Steer away and accelerate, or hold ↓ to back out")
+    hud.cueBar.style.width = "0%"
+  } else if (offRoad) {
+    setText(hud.cueWord, "OFF TRACK")
+    setText(hud.cueSub, "Steer back on to the road")
+    hud.cueBar.style.width = "0%"
+  } else if (sliding) {
+    setText(hud.cueWord, "SLIDING")
     setText(hud.cueSub, "Too fast for the corner")
     hud.cueBar.style.width = "0%"
   } else if (active && cue) {
     setText(hud.cueWord, cue.lift ? "LIFT" : "Lift soon")
-    setText(hud.cueSub, `Corner at ${Math.round(cue.target * KMH)} km/h`)
+    setText(hud.cueSub, `${cue.left ? "◀ Left" : "Right ▶"} at ${Math.round(cue.target * KMH)} km/h`)
     hud.cueBar.style.width = `${Math.round(Math.min(1, cue.inS / setup.cueLeadS) * 100)}%`
   }
 }
 
-/** Advance this browser's car to the race clock: the driver's thumb, or the autopilot across a gap the page slept through. */
+/** One step of this browser's car, and what the driver sees of it. */
+let lastCue = null
+function drive(input) {
+  const wasCrashed = mine.crash > 0
+  const wasSurface = mine.surface
+  step(mine, setup, input)
+  feel(wasCrashed, wasSurface)
+}
+
+/** Advance this browser's car to the race clock: the driver's hands, or the autopilot across a gap the page slept through. */
 function advance(t) {
   if (!mine || mine.finished) return
   let steps = 0
   while (mine.t + DT <= t && !mine.finished && steps < 20_000) {
     const behind = t - mine.t
-    step(mine, setup, behind > CATCH_UP_S ? autopilot(mine, setup) : input.down)
+    drive(behind > CATCH_UP_S ? autopilot(mine, setup) : readInput(lastCue))
     steps += 1
   }
 }
@@ -391,7 +712,9 @@ async function exchange(now) {
   try {
     let res
     if (driving() && raceT() >= 0 && refused < 5) {
-      res = await fetch("/api/race/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ team: teamId, token, d: Math.round(mine.dist * 10) / 10, v: Math.round(mine.v * 10) / 10, ft: mine.finishT }) })
+      reported = Math.max(reported, mine.dist)
+      const body = { team: teamId, token, d: Math.round(reported * 10) / 10, v: Math.round(Math.max(0, mine.v) * 10) / 10, ft: mine.finishT, l: Math.round(mine.lat * 10) / 10, x: mine.crash > 0 ? 1 : 0 }
+      res = await fetch("/api/race/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       if (res.status === 403) {
         /* The seat is no longer this browser's: watch instead. */
         localStorage.removeItem(seatKey())
@@ -418,8 +741,8 @@ function startPractice() {
   if (!t || state.race) return
   setup = carSetup(carFor(t, state.settings.budget, state.settings.stations).values)
   mine = createCar({ slot: 1, hold: 0 })
-  mine.dist = -8
   practising = true
+  fieldKey = ""
   shape = ""
   render()
 }
@@ -427,31 +750,52 @@ function startPractice() {
 function stopPractice() {
   practising = false
   mine = null
+  fieldKey = ""
   shape = ""
+  releaseAll()
   render()
 }
 hud.driveExit.addEventListener("click", stopPractice)
 
-function frame() {
+let lastFrame = performance.now()
+let owed = 0
+function frame(stamp) {
+  const elapsed = Math.min(0.1, Math.max(0, (stamp - lastFrame) / 1000))
+  lastFrame = stamp
   try {
-    if (!view.classList.contains("hidden") && state) {
+    if (viewOpen() && state) {
       const now = serverNow()
+      shake = Math.max(0, shake - elapsed * 2.2)
+      flash = Math.max(0, flash - elapsed * 1.6)
+      for (const p of SPARKS) {
+        if (p.life <= 0) continue
+        p.life -= elapsed
+        p.x += p.vx * elapsed
+        p.y += p.vy * elapsed
+      }
       if (practising) {
-        /* Practice runs on its own clock, lap after lap. */
-        step(mine, setup, input.down)
-        if (mine.dist >= LAP_M) mine.dist -= LAP_M
-        showHud(draw(now), 0)
+        /* Practice runs on its own clock, lap after lap, at the same speed on every screen. */
+        owed += elapsed
+        while (owed >= DT) {
+          owed -= DT
+          drive(readInput(lastCue))
+          if (mine.dist >= LAP_M) mine.dist -= LAP_M
+        }
+        lastCue = draw(now)
+        showHud(lastCue, 0)
         hud.lights.classList.add("hidden")
-        setText(hud.driveNote, "Practice: hold to accelerate, release to brake. The race starts when the host says so.")
+        setText(hud.driveNote, touch ? "Practice: GO, BRAKE and steer. The race starts when the host says so." : "Practice: ↑ accelerate, ↓ brake, ← → steer. The race starts when the host says so.")
       } else if (state.race && !state.race.result && !mainHostOf(state)) {
         const t = raceT()
         if (driving()) advance(t)
+        nextLine()
         exchange(Date.now())
         showLights(t)
-        showHud(draw(now), t)
+        lastCue = draw(now)
+        showHud(lastCue, t)
         const g = entry()
         const lost = Date.now() - lastAnswer > LOST_MS && t > -6
-        setText(hud.driveNote, !g ? "This team is not on the grid." : lost ? "No answer from the game: check this device's connection. The autopilot has your car until it is back." : t < 0 ? (driving() ? "Lights out and away we go: hold when the five red lights go out." : "Watching: the autopilot or another device drives this car.")
+        setText(hud.driveNote, !g ? "This team is not on the grid." : lost ? "No answer from the game: check this device's connection. The autopilot has your car until it is back." : t < 0 ? (driving() ? "Lights out and away we go: accelerate when the five red lights go out." : "Watching: the autopilot or another device drives this car.")
           : mine?.finished ? "Finished! Waiting for the others." : driving() ? (t < g.hold ? `FIA start penalty: held for ${g.hold.toFixed(1)} s` : refused >= 5 ? "Out of step with the race clock: the autopilot has the car." : "") : "Watching")
       }
     }
@@ -500,8 +844,10 @@ function render() {
   if (racing && practising) {
     practising = false
     mine = null
+    fieldKey = ""
   }
   const showView = Boolean(t) && (racing || practising)
+  if (!showView && viewOpen()) releaseAll()
   view.classList.toggle("hidden", !showView)
   app.classList.toggle("hidden", showView)
   document.body.classList.toggle("driving", showView)
@@ -517,7 +863,9 @@ function render() {
       setup = carSetup(g.car)
       mine = createCar({ slot: g.slot, hold: g.hold })
       refused = 0
-      shown.clear()
+      reported = -Infinity
+      markCount = 0
+      fieldKey = ""
     }
     return
   }

@@ -10,7 +10,7 @@
 import { standings } from "./model.js"
 import { carFor } from "./car.js"
 import { carSetup, simulate, distanceAt, timeAt, topSpeed, RACE_M, RACE_LAPS, GRID_GAP_M, MAX_RACE_S } from "./physics.js"
-import { LAP_M } from "./track.js"
+import { LAP_M, WALL_M } from "./track.js"
 
 /** From the host's "Start race" to lights out: a moment to get ready, then five red lights a second apart. */
 export const START_LEAD_MS = 8000
@@ -47,15 +47,16 @@ const gridDist = (g) => -g.slot * GRID_GAP_M
 
 /**
  * One car as the race officials see it `t` seconds after lights out.
- * `live` is the driver's last accepted report ({ d, v, at, ft }) or undefined; `line` the car's
- * autopilot run (null while it is still being worked out: the car is then shown on its grid slot).
- * Returns { id, d, v, f, m }: distance, speed, finishing time (or null) and who is driving
- * ("d" a driver, "a" the autopilot).
+ * `live` is the driver's last accepted report ({ d, v, at, ft, l?, x? }) or undefined; `line` the
+ * car's autopilot run (null while it is still being worked out: the car is then shown on its grid
+ * slot). Returns { id, d, v, f, m }: distance, speed, finishing time (or null) and who is driving
+ * ("d" a driver, "a" the autopilot); for a driven car also `l`, where it is across the road, and
+ * `x` when it has crashed and is being put back (both as its driver last said).
  */
 export function carAt(g, line, live, t) {
   if (live && live.ft !== null && live.ft !== undefined) return { id: g.id, d: RACE_M, v: 0, f: live.ft, m: "d" }
   if (t <= 0) return { id: g.id, d: gridDist(g), v: 0, f: null, m: "a" }
-  if (live && t - live.at <= DROP_S) return { id: g.id, d: Math.min(RACE_M, live.d), v: live.v, f: null, m: "d", at: live.at }
+  if (live && t - live.at <= DROP_S) return { id: g.id, d: Math.min(RACE_M, live.d), v: live.v, f: null, m: "d", at: live.at, ...(live.l === undefined ? {} : { l: live.l }), ...(live.x ? { x: 1 } : {}) }
   if (!line) return { id: g.id, d: live ? live.d : gridDist(g), v: 0, f: null, m: "a" }
   /* The autopilot: from the start, or from where the driver's reports stopped. */
   const shift = live ? timeAt(line, live.d) - live.at : 0
@@ -67,14 +68,19 @@ export function carAt(g, line, live, t) {
 }
 
 /**
- * Why a driver's report cannot be accepted, or null. A report is { d, v, ft? }: distance and speed
- * now, and the finishing time once the car has finished. It must move forward, stay under the
- * ceiling of what that car could possibly have covered, and finish no earlier than that allows. A
- * finished car may say so again later (its first word may have been lost): the same ceiling applies.
+ * Why a driver's report cannot be accepted, or null. A report is { d, v, ft?, l?, x? }: distance
+ * and speed now, the finishing time once the car has finished, and optionally where the car is
+ * across the road (metres, between the barriers) and whether it has crashed (0 or 1). It must move
+ * forward, stay under the ceiling of what that car could possibly have covered, and finish no
+ * earlier than that allows. A finished car may say so again later (its first word may have been
+ * lost): the same ceiling applies. The officials referee progress, not contact: a crash is the
+ * driver's word, and costs only the driver.
  */
 export function reportProblem(g, line, last, report, t) {
-  const { d, v, ft } = report
+  const { d, v, ft, l, x } = report
   if (![d, v].every(Number.isFinite) || (ft !== undefined && ft !== null && !Number.isFinite(ft))) return "A report is a distance and a speed"
+  if (l !== undefined && !(Number.isFinite(l) && Math.abs(l) <= WALL_M + 0.5)) return "That is not on the circuit"
+  if (x !== undefined && x !== 0 && x !== 1) return "A crash is 0 or 1"
   if (t < 0) return d <= gridDist(g) + 1 && v === 0 ? null : "The lights are still on"
   if (v < 0 || v > topSpeed(g.car) * 1.05) return "No car is that fast"
   if (d < gridDist(g) - 1 || d > RACE_M + 60) return "That is not on the circuit"

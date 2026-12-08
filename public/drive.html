@@ -17,8 +17,8 @@
     <div class="tools" id="tools"></div>
   </header>
   <div id="app"></div>
-  <!-- The driving view: one canvas, one control. Hold anywhere to accelerate, release to brake. -->
-  <div class="drive-view hidden" id="driveView" aria-label="Driving view: hold anywhere to accelerate, release to brake">
+  <!-- The driving view: one canvas. Arrow keys on a keyboard; on a touch screen, the steering pad under the left thumb and GO over BRAKE under the right. -->
+  <div class="drive-view hidden" id="driveView" aria-label="Driving view: up accelerates, down brakes, left and right steer">
     <canvas id="road"></canvas>
     <div class="hud hud-top">
       <div class="hud-box"><b id="hudPos">P–</b><span id="hudOf">of –</span></div>
@@ -29,10 +29,12 @@
     <div class="cue hidden" id="cue" role="status"><b id="cueWord"></b><span id="cueSub"></span><i id="cueBar"></i></div>
     <div class="drive-note" id="driveNote"></div>
     <canvas id="miniMap" width="150" height="100" aria-hidden="true"></canvas>
+    <div class="pad pad-steer" id="padSteer" aria-label="Steer: slide left or right"><b aria-hidden="true">◀</b><i id="padKnob"></i><b aria-hidden="true">▶</b></div>
+    <div class="pad pad-pedals" id="padPedals" aria-label="GO to accelerate, BRAKE to brake"><div class="pad-go" id="padGo"><b>GO</b></div><div class="pad-brake" id="padBrake"><b>BRAKE</b></div></div>
     <button class="btn small-btn drive-exit hidden" id="driveExit" type="button">Stop practising</button>
   </div>
   <script>
-    if (location.protocol === "file:") document.body.innerHTML = '<div style="font:18px/1.5 -apple-system,sans-serif;max-width:640px;margin:12vh auto;padding:24px;color:#eee;background:#15171c;border-radius:12px"><h1 style="margin-top:0">Podium needs its server</h1><p>This page was opened as a file, so the game cannot load.</p><p>In Finder, double-click <b>start.command</b> in the Podium folder (or run <code>npm start</code> in Terminal), then open <a style="color:#4cc9f0" href="http://localhost:8080/">http://localhost:8080/</a>.</p></div>'
+    if (location.protocol === "file:") document.body.innerHTML = '<div style="font:18px/1.5 -apple-system,sans-serif;max-width:640px;margin:12vh auto;padding:24px;color:#eee;background:#15171c;border-radius:12px"><h1 style="margin-top:0">Podium needs its server</h1><p>This page was opened as a file, so the game cannot load.</p><p>In the Podium folder, double-click <b>start.command</b> on a Mac or <b>start.bat</b> on Windows (or run <code>npm start</code> in a terminal), then open <a style="color:#4cc9f0" href="http://localhost:8080/">http://localhost:8080/</a>.</p></div>'
   </script>
   <script type="module" src="/js/drive.js"></script>
 </body>

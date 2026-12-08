@@ -47,7 +47,7 @@ export const BASE = Object.freeze({
   care: 0.96, // the share of a corner's speed the autopilot dares to use
   share: 0.65, // how much of the racing line the autopilot uses: 0 is the middle of the road, 1 the whole line
   steerRate: 6, // per second: how quickly the steering follows the key or the thumb (full lock in a sixth of a second)
-  sideways: 9, // m/s of sideways speed that full steering asks for
+  sideways: 7.5, // m/s of sideways speed that full steering asks for
   yawMax: 0.5, // rad: the most the car points away from the road's direction, at low speed
   yawRate: 7, // per second: how quickly the heading follows the steering
   yawSpin: 3, // rad/s: the fastest the car's heading may change
@@ -191,10 +191,10 @@ export function step(car, setup, input) {
   car.steer += clamp(want - car.steer, -BASE.steerRate * DT, BASE.steerRate * DT)
   const most = yawLimit(car.v)
   let aim = car.steer * most
-  /* The assist: near the edge, with the wheel not turned further out, the car is eased back towards the road. */
+  /* The assist: near the edge the car is eased back towards the road, against the wheel if need be. It cannot hold a car that is going too fast for the corner. */
   const assist = input.assist || 0
   const past = off - (ROAD_HALF_M - BASE.edgeMargin)
-  if (assist > 0 && past > 0 && car.steer * car.lat <= 0) aim -= Math.sign(car.lat) * Math.min(most, past * BASE.edgeEase * assist)
+  if (assist > 0 && past > 0) aim -= Math.sign(car.lat) * Math.min(most, past * BASE.edgeEase * assist)
   const turn = clamp((clamp(aim, -most, most) - car.yaw) * BASE.yawRate, -BASE.yawSpin, BASE.yawSpin)
 
   /* Grip: following the road and turning across it both take cornering force. What the tyres cannot give, the car does not turn. */

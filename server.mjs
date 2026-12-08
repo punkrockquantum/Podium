@@ -621,7 +621,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     const t = raceSeconds(now)
     /* Until a seated driver's first report is due, the car is the driver's: on the grid and off the line. */
     const seated = (c) => c.m === "a" && t <= DROP_S && Boolean(state.seats[c.id]) && !liveRace().reports.has(c.id)
-    return { now, on: true, done: false, startsAt: race.startsAt, cars: carsAt(t).map((c) => ({ id: c.id, d: Math.round(c.d * 10) / 10, v: Math.round(c.v * 10) / 10, f: c.f, m: seated(c) ? "d" : c.m, ...(c.at === undefined ? {} : { at: c.at }) })) }
+    return { now, on: true, done: false, startsAt: race.startsAt, cars: carsAt(t).map((c) => ({ id: c.id, d: Math.round(c.d * 10) / 10, v: Math.round(c.v * 10) / 10, f: c.f, m: seated(c) ? "d" : c.m, ...(c.at === undefined ? {} : { at: c.at }), ...(c.l === undefined ? {} : { l: c.l }), ...(c.x ? { x: 1 } : {}) })) }
   }
   const seatHash = (token) => createHash("sha256").update(String(token ?? "")).digest("hex")
   const holdsSeat = (teamId, token) => Boolean(state.seats[teamId]) && typeof token === "string" && token.length <= 64 && sameSecret(seatHash(token), state.seats[teamId].hash)
@@ -1125,10 +1125,12 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       if (last && (last.ft !== null || now - last.seen < REPORT_MIN_GAP_MS)) return send(res, 200, snapshot())
       if (!lines.has(g.id)) lines.set(g.id, timelineFor(g))
       const t = raceSeconds(now)
-      const report = { d: numberOf(body?.d), v: numberOf(body?.v), ft: body?.ft === undefined || body?.ft === null ? null : numberOf(body.ft) }
+      /* Where the car is across the road and whether it has crashed are optional: a page from before they existed still races. */
+      const optional = (value) => (value === undefined || value === null ? undefined : typeof value === "boolean" ? Number(value) : numberOf(value))
+      const report = { d: numberOf(body?.d), v: numberOf(body?.v), ft: body?.ft === undefined || body?.ft === null ? null : numberOf(body.ft), l: optional(body?.l), x: optional(body?.x) }
       const problem = reportProblem(g, lines.get(g.id), last, report, t)
       if (problem) return send(res, 422, { error: problem, ...snapshot() })
-      if (t >= 0) reports.set(g.id, { d: report.d, v: report.v, at: t, ft: report.d >= RACE_DISTANCE ? Math.min(report.ft, t) : null, seen: now })
+      if (t >= 0) reports.set(g.id, { d: report.d, v: report.v, at: t, ft: report.d >= RACE_DISTANCE ? Math.min(report.ft, t) : null, seen: now, l: report.l === undefined ? undefined : Math.round(report.l * 10) / 10, x: report.x })
       raceTick()
       return send(res, 200, snapshot())
     },

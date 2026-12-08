@@ -76,7 +76,7 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
     listeners.set(key, [...(listeners.get(key) || []), fn])
   }
 
-  /** Open a page (a new tab) and return a driver for it. `size` overrides the viewport for this page (a phone next to an iPad). */
+  /** Open a page (a new tab) and return a driver for it. `size` overrides the viewport for this page (a phone next to an iPad); `size.touch` makes it a touch screen. */
   async function page(size = {}) {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" })
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true })
@@ -87,7 +87,14 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
     await send("Runtime.enable", {}, sessionId)
     await send("Page.enable", {}, sessionId)
     await send("Log.enable", {}, sessionId)
-    await send("Emulation.setDeviceMetricsOverride", { width: size.width || width, height: size.height || height, deviceScaleFactor: 1, mobile: false }, sessionId)
+    await send("Emulation.setDeviceMetricsOverride", { width: size.width || width, height: size.height || height, deviceScaleFactor: size.scale || 1, mobile: Boolean(size.touch) }, sessionId)
+    if (size.touch) {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId)
+      await send("Emulation.setEmitTouchEventsForMouse", { enabled: false }, sessionId).catch(() => {})
+    }
+    /* The keys a test presses: real key events, as a keyboard sends them. */
+    const KEYS = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Space: 32, KeyW: 87, KeyA: 65, KeyS: 83, KeyD: 68 }
+    const keyEvent = (type, code) => send("Input.dispatchKeyEvent", { type, code, key: code === "Space" ? " " : code.startsWith("Key") ? code.slice(3).toLowerCase() : code, windowsVirtualKeyCode: KEYS[code], nativeVirtualKeyCode: KEYS[code] }, sessionId)
     const evaluate = async (expression) => {
       const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)
       if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text)
@@ -125,6 +132,11 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
         writeFileSync(path, Buffer.from(data, "base64"))
         return path
       },
+      /** Press and release a key, as a keyboard does (`code` as in KeyboardEvent.code: "ArrowUp", "Space", "KeyW"). */
+      keyDown: (code) => keyEvent("rawKeyDown", code),
+      keyUp: (code) => keyEvent("keyUp", code),
+      /** Fingers on a touch screen: `type` is touchStart, touchMove or touchEnd; `points` are the fingers now down ([{ x, y, id }]; none for the last touchEnd). */
+      touch: (type, points = []) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p) => ({ x: p.x, y: p.y, id: p.id, radiusX: 12, radiusY: 12, force: 1 })) }, sessionId),
       /** Make this the visible tab: only a visible tab animates, so a page that draws every frame needs it. */
       async front() {
         await send("Page.bringToFront", {}, sessionId)
