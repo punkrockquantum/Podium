@@ -2,7 +2,7 @@
 
 ## Run it on the day
 
-Three steps, about five minutes, on a Mac or a Windows laptop. No account and no setup.
+Three steps, about five minutes, on a Mac or a Windows laptop. No account is needed.
 
 1. **Download** the game: **[Podium ZIP](https://github.com/punkrockquantum/Podium/archive/refs/heads/main.zip)**.
    Unzip it (Mac: double-click the ZIP. Windows: right-click the ZIP → **Extract All**). You get a

@@ -116,11 +116,11 @@ test("start.bat: Windows line endings, plain ASCII, the same port and health che
   assert.equal(snippets.length, 3)
   assert.ok(snippets.every(Boolean), "each is one quoted argument")
   for (const [, code] of snippets) assert.ok(!/["%!^]|=>/.test(code), `nothing in the script that the Windows shell treats specially: ${code}`)
-  const run = (code, ...args) => spawnSync(process.execPath, ["-e", code, ...args], { timeout: 10_000 }).status
-  assert.equal(run(snippets[0][1]), 0, "is Node there at all")
-  assert.equal(run(snippets[1][1]), 0, "this Node is 18 or newer")
-  assert.equal(run(snippets[1][1].replace("process.versions.node", "'16.20.2'")), 1, "Node 16 is too old")
-  assert.equal(run(snippets[1][1].replace("process.versions.node", "'18.0.0'")), 0)
+  const run = (code, ...args) => new Promise((resolve) => spawn(process.execPath, ["-e", code, ...args], { stdio: "ignore" }).on("exit", resolve))
+  assert.equal(await run(snippets[0][1]), 0, "is Node there at all")
+  assert.equal(await run(snippets[1][1]), 0, "this Node is 18 or newer")
+  assert.equal(await run(snippets[1][1].replace("process.versions.node", "'16.20.2'")), 1, "Node 16 is too old")
+  assert.equal(await run(snippets[1][1].replace("process.versions.node", "'18.0.0'")), 0)
   const dir = await mkdtemp(join(tmpdir(), "podium-bat-"))
   const game = createServer(createApp({ dataDir: dir, env: {} }).handle)
   const other = createServer((req, res) => res.end('{"app":"something else"}'))
@@ -128,9 +128,9 @@ test("start.bat: Windows line endings, plain ASCII, the same port and health che
   await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve))
   try {
     const health = (port) => `http://127.0.0.1:${port}/api/health`
-    assert.equal(run(snippets[2][1], health(game.address().port)), 0, "Podium is running there")
-    assert.equal(run(snippets[2][1], health(other.address().port)), 1, "another program is not Podium")
-    assert.equal(run(snippets[2][1], health(await freePort())), 1, "nothing is running there")
+    assert.equal(await run(snippets[2][1], health(game.address().port)), 0, "Podium is running there")
+    assert.equal(await run(snippets[2][1], health(other.address().port)), 1, "another program is not Podium")
+    assert.equal(await run(snippets[2][1], health(await freePort())), 1, "nothing is running there")
   } finally {
     await new Promise((resolve) => game.close(resolve))
     await new Promise((resolve) => other.close(resolve))
@@ -155,7 +155,7 @@ test("start.command is executable in git and on disk, and a valid shell script f
   assert.match(text, /status=\$\?\nif \[ "\$status" -ne 0 \]; then\n(.*\n)*?  pause\nfi/, "a pause before the window closes on an error")
 })
 
-test("start.command, run for real from a folder with spaces in its name: it starts the game and opens the browser, a second run only opens the browser, and Ctrl+C stops it cleanly", { skip: windows || spawnSync("curl", ["--version"]).status !== 0, timeout: 60_000 }, async () => {
+for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${shell} from a folder with spaces in its name: it starts the game and opens the browser, a second run only opens the browser, and Ctrl+C stops it cleanly`, { skip: windows || spawnSync("curl", ["--version"]).status !== 0 || spawnSync(shell, ["-c", "exit 0"]).status !== 0, timeout: 60_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "podium launch "))
   const folder = join(dir, "Podium main (copy)")
   mkdirSync(folder)
@@ -166,7 +166,7 @@ test("start.command, run for real from a folder with spaces in its name: it star
   delete env.PODIUM_NO_OPEN
   const url = `http://localhost:${port}/`
   let output = ""
-  const first = spawn("sh", [join(folder, "start.command")], { env, cwd: dir, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+  const first = spawn(shell, [join(folder, "start.command")], { env, cwd: dir, detached: true, stdio: ["ignore", "pipe", "pipe"] })
   first.stdout.on("data", (chunk) => { output += chunk })
   first.stderr.on("data", (chunk) => { output += chunk })
   const exited = new Promise((resolve) => first.on("exit", (code, signal) => resolve({ code, signal })))
@@ -180,7 +180,7 @@ test("start.command, run for real from a folder with spaces in its name: it star
     assert.match(output, /Leave this window open while you play/)
     assert.match(output, /\[podium\] .*(Not linked to a main host: results stay on this computer|Linked to the main host)/, "the window says whether this game is linked")
 
-    const second = spawnSync("sh", [join(folder, "start.command")], { env, cwd: "/", encoding: "utf8", timeout: 20_000 })
+    const second = spawnSync(shell, [join(folder, "start.command")], { env, cwd: "/", encoding: "utf8", timeout: 20_000 })
     assert.equal(second.status, 0)
     assert.match(second.stdout, new RegExp(`Podium is already running at ${url.replace(/[.]/g, "\\.")}, opening it\\.`))
     assert.deepEqual(opened(log), [url, url], "already running: it only opens the browser")
@@ -198,7 +198,7 @@ test("start.command, run for real from a folder with spaces in its name: it star
   const lonely = await mkdtemp(join(tmpdir(), "podium lonely "))
   try {
     cpSync(join(root, "start.command"), join(lonely, "start.command"))
-    const alone = spawnSync("sh", [join(lonely, "start.command")], { env, input: "\n", encoding: "utf8", timeout: 20_000 })
+    const alone = spawnSync(shell, [join(lonely, "start.command")], { env, input: "\n", encoding: "utf8", timeout: 20_000 })
     assert.equal(alone.status, 1)
     assert.match(alone.stdout, /only works inside the unzipped Podium folder[\s\S]*Press Return to close\./)
   } finally {
