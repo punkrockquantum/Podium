@@ -238,7 +238,7 @@ export const INSTRUCTIONS = {
       "On a phone or an iPad: slide your left thumb on the steering pad, and hold GO with your right; slide down to BRAKE. With one hand, GO alone gets you round: the car follows the road by itself.",
       "Every corner has a speed, set by your car's aero grip. When the pit wall says LIFT, lift off: the car brakes for you. The green line on the road is the fast way round: out wide, in to the corner, out wide again.",
       "Too fast and the car slides wide, over the kerb and into the barrier. A crash costs about four seconds, then you are back on the track; a very fast one damages the front wing. Nobody is out of the race.",
-      "Twelve cars race: the teams, and grey computer cars that fill the grid. Go round them. Touch the back of the car ahead and you drop in behind it, slower; drive into it at speed and you crash. A car that runs into you costs you nothing.",
+      "Twelve cars race: the teams, and grey computer cars that fill the grid. Go round them. If the pit wall says LIFT for a car ahead, lift (or go round): touch the back of it and you drop in behind it, slower; drive into it at speed and you crash. A car that runs into you costs you nothing.",
       "Practise while you wait. The race is three laps from five red lights: the grid is the ladder, so most seconds found starts on pole, and the three best teams start ahead of every computer car.",
       "If nobody drives a car, or a driver's connection drops, the autopilot drives it at the pace the car deserves.",
       "The podium and the points are for the teams, by the order you finish in among yourselves. Your result also says how many computer cars you beat.",

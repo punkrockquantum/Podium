@@ -10,7 +10,7 @@ import { allBoards, tableResult } from "../public/js/model.js"
 import { TRACK, LAP_M, SPACING_M, ROAD_HALF_M, KERB_M, WALL_M, RACING, indexAt, pointAt, along, bendOf, computeRacingLine } from "../public/js/track.js"
 import { RACING_LINE } from "../public/js/line.js"
 import { CAR_LENGTH, CAR_WIDTH, DRIVE_SCALE } from "../public/js/f1car.js"
-import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, GRID_LAT_M, carSetup, createCar, step, crash, contact, surfaceAt, autopilot, perfect, simulate, distanceAt, lateralAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
+import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, GRID_LAT_M, carSetup, createCar, step, crash, contact, closingOn, surfaceAt, autopilot, perfect, simulate, distanceAt, lateralAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
 import { ATTRIBUTES, attributeFor, carFor, carLine, startHold, ZONE_PCT, OFF_PCT_MAX, BREACH_PCT } from "../public/js/car.js"
 import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, runningOrder, computerCars, computerCount, teamsOnly, beatLine, COMPUTER_CARS, COMPUTER_PACE, GRID_SIZE, COMPUTER_MIN, FRONT_TEAMS, REACTION_S, POINTS, START_LEAD_MS, LIGHTS, DROP_S, FINISH_GRACE_S, CEILING_PACE, CEILING_M } from "../public/js/raceday.js"
 import { podium, readoutFor } from "../public/js/report.js"
@@ -473,6 +473,30 @@ test("contact between cars is decided for the car that is driven: a touch costs 
   assert.equal(contact(racing(BACK_STRAIGHT + LAP_M, 0, 70), ahead(BACK_STRAIGHT + 5, 0, 30)), 2, "a backmarker can be hit")
   assert.equal(contact(racing(5, 0, 55), ahead(LAP_M * 2 + 5 + BASE.carLength - 1.5, 0, 50)), 1)
 
+  /* The pit wall warns of a car ahead: closing fast on a car on this car's line, it says LIFT in time to brake; not for a car alongside, a car pulling away, or one it is barely gaining on. */
+  const reach = (closing) => BASE.carLength + 1 + closing * BASE.aheadLeadS + (closing * closing) / (2 * BASE.brake)
+  for (const closing of [5, 12, 25, 40]) {
+    const chaser = racing(BACK_STRAIGHT, 0, 30 + closing)
+    assert.equal(closingOn(chaser, ahead(BACK_STRAIGHT + reach(closing) - 0.5, 0.5, 30)), true, `closing at ${closing} m/s, the cue comes ${reach(closing).toFixed(0)} m back`)
+    assert.equal(closingOn(chaser, ahead(BACK_STRAIGHT + reach(closing) + 0.5, 0.5, 30)), false, "and not before")
+    /* A driver who lifts on it (the car brakes for a lift) sheds the speed without touching the car ahead. */
+    const lead = ahead(BACK_STRAIGHT + reach(closing) - 0.2, 0, 30)
+    let hits = 0
+    for (let i = 0; i < 180; i++) {
+      step(chaser, standard, closingOn(chaser, lead) ? hands(0, 1) : hands(0, 0))
+      lead.dist += lead.v * DT
+      hits += contact(chaser, lead)
+    }
+    assert.equal(hits, 0, `lifting on the cue at ${closing} m/s of closing speed keeps the cars apart`)
+  }
+  const level = racing(BACK_STRAIGHT, 0, 60)
+  assert.equal(closingOn(level, ahead(BACK_STRAIGHT + 9, BASE.carWidth + 0.4, 30)), false, "a car to one side is not in the way")
+  assert.equal(closingOn(level, ahead(BACK_STRAIGHT + 9, 0, 65)), false, "nor is one that is pulling away")
+  assert.equal(closingOn(level, ahead(BACK_STRAIGHT + 9, 0, 59)), false, "nor one it is barely gaining on")
+  assert.equal(closingOn(level, ahead(BACK_STRAIGHT - 9, 0, 30)), false, "nor one behind")
+  assert.equal(closingOn(level, ahead(BACK_STRAIGHT + 9, 0, 0, true)), false, "nor one that has crashed")
+  assert.equal(closingOn(Object.assign(racing(10, 0, 30), { t: 2 }), ahead(19, 0, 5)), false, "and nothing is said in the first seconds, when no car can be touched")
+
   /* A whole race in traffic: a driver in a faster car who sits on the line of a slower car ahead, and never goes round, is held up by it for three laps, and still finishes. */
   const leader = simulate(carSetup({ aero: 0.97, power: 0.97 }), { slot: 1 })
   const follower = createCar({ slot: 2 })
@@ -774,7 +798,12 @@ test("computer cars fill the grid to twelve: invented names, a pace from a littl
   assert.deepEqual(paces, [...paces].sort((a, b) => b - a))
   assert.ok(cars.every((c) => new Set(Object.values(c.car)).size === 1))
   const reference = simulate(carSetup(carFor({ choices: GOOD }).values))
-  const spread = COMPUTER_CARS.flatMap((c) => [1, -1].flatMap((side) => COMPUTER_PACE.map((pace) => faster(timelineFor({ ...c, bias: side * c.wide, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, slot: 1 })))))
+  /* Every computer car, on either side of the grid, at either end of the pace range: three clean laps, never off the road. */
+  const clean = (run, c) => {
+    assert.equal(run.offs + run.crashes, 0, `${c.name} stays on the road`)
+    return run
+  }
+  const spread = COMPUTER_CARS.flatMap((c) => [1, -1].flatMap((side) => COMPUTER_PACE.map((pace) => faster(clean(timelineFor({ ...c, bias: side * c.wide, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, slot: 1 }), c)))))
   const slowest = spread.filter((_, i) => i % 2 === 0)
   const fastest = spread.filter((_, i) => i % 2 === 1)
   console.log(`[race] computer cars, from pole: slowest ${Math.min(...slowest).toFixed(2)}% to ${Math.max(...slowest).toFixed(2)}%, fastest ${Math.min(...fastest).toFixed(2)}% to ${Math.max(...fastest).toFixed(2)}% against the standard car (reference build ${faster(reference).toFixed(2)}%)`)

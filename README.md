@@ -603,6 +603,9 @@ alone; the server referees progress, not contact.
 - **Grace:** no car can be touched for the first four seconds after it may leave its grid slot, or
   for three seconds after it has been put back on the track; and a car that has crashed is not
   there to be hit until it is back.
+- **The pit wall watches the road ahead too:** closing fast on a car that is on this car's line,
+  it says **LIFT · Car ahead**, in time to brake; lift and the car brakes for you, exactly as for a
+  corner. Going round is the other answer. A driver who does neither finds out what contact costs.
 - The screen says **CONTACT** for a touch (never in place of LIFT), and **CRASH** for a crash; the
   projector shows a crash from contact as it shows any other.
 
@@ -1068,7 +1071,8 @@ The suites (`node:test`, no dependencies) cover:
   and the podium theirs alone, "Beat 2 of 3 computer cars"); contact between cars (a touch, a
   crash, leaning on a car alongside, a car run into from behind losing nothing, the grace after
   the start and after a recovery, a crashed car not there to be hit, cars a lap apart, a whole
-  race stuck behind a slower car); and a full grid of ten teams and two computer cars.
+  race stuck behind a slower car); the pit wall's warning of a car ahead (in time, and lifting on
+  it keeps the cars apart); and a full grid of ten teams and two computer cars.
 - **Server:** a new game open with no host action, teams adding themselves (name checks, duplicates,
   the 10-team limit, the per-address limit), the timer (start, pause, resume, add, reset, expiry), the
   host PIN on every host and SA route and in no response, choices with no brief step, one-tap locks,

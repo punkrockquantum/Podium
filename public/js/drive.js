@@ -11,7 +11,7 @@
  * the seat it watches the team's car instead. Before the start the driver can practise.
  */
 import { TRACK, LAP_M, RACING, ROAD_HALF_M, KERB_M, WALL_M, pointAt } from "/js/track.js"
-import { BASE, carSetup, createCar, step, contact, autopilot, brakeCue, timeAt, lateralAt, distanceAt, DT, RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M } from "/js/physics.js"
+import { BASE, carSetup, createCar, step, contact, closingOn, autopilot, brakeCue, timeAt, lateralAt, distanceAt, DT, RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M } from "/js/physics.js"
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
 import { runningOrder, timelineFor, teamsOnly, beatLine, LIGHTS } from "/js/raceday.js"
@@ -255,7 +255,7 @@ function renderLobby(t) {
           el("li", {}, "Every corner has a speed. When the pit wall says ", el("b", {}, "LIFT"), ", lift off: the car brakes for you."),
           el("li", {}, "Too fast and the car slides wide, over the kerb and into the barrier. A crash costs about four seconds; nobody is out of the race."),
           el("li", {}, "The green line on the road is the fast way round: out wide, in to the corner, out wide again. Three laps."),
-          el("li", {}, "Twelve cars race: the teams, and grey computer cars that fill the grid. Go round them: touch the car ahead and you lose speed, drive into the back of it and you crash.")),
+          el("li", {}, "Twelve cars race: the teams, and grey computer cars that fill the grid. Go round them, or lift when the pit wall says LIFT for a car ahead: touch it and you lose speed, drive into the back of it and you crash.")),
         el("h3", {}, "Your car"), el("div", { id: "carSlot" }))))
   }
   const seatHeld = Boolean(state.seats?.[t.id])
@@ -785,8 +785,8 @@ function showHud(cue, t) {
     hud.cueBar.style.width = "0%"
   } else if (active && cue) {
     setText(hud.cueWord, cue.lift ? "LIFT" : "Lift soon")
-    setText(hud.cueSub, `${cue.left ? "◀ Left" : "Right ▶"} at ${Math.round(cue.target * KMH)} km/h`)
-    hud.cueBar.style.width = `${Math.round(Math.min(1, cue.inS / setup.cueLeadS) * 100)}%`
+    setText(hud.cueSub, cue.ahead ? "Car ahead: go round it, or wait behind" : `${cue.left ? "◀ Left" : "Right ▶"} at ${Math.round(cue.target * KMH)} km/h`)
+    hud.cueBar.style.width = cue.ahead ? "0%" : `${Math.round(Math.min(1, cue.inS / setup.cueLeadS) * 100)}%`
   }
 }
 
@@ -807,6 +807,27 @@ function touchOthers() {
     worst = Math.max(worst, contact(mine, OTHER))
   }
   return worst
+}
+
+/**
+ * The pit wall watches the road ahead as well as the corners: closing fast on a car on this car's
+ * line, it says LIFT, and lifting brakes the car as it does for a corner. Going round is the other
+ * answer. `cue` is the corner's cue (or null); a corner that already says LIFT is left as it is.
+ */
+const AHEAD = { inS: 0, lift: true, target: 0, left: false, ahead: true }
+function carAhead(cue) {
+  if (cue?.lift || !mine || !driving() || mine.finished) return cue
+  for (const c of field) {
+    if (c.me || c.f !== null || c.passing) continue
+    OTHER.dist = c.d
+    OTHER.lat = c.lat
+    OTHER.v = c.v
+    OTHER.crashed = c.crashed
+    if (!closingOn(mine, OTHER)) continue
+    AHEAD.target = c.v
+    return AHEAD
+  }
+  return cue
 }
 
 /** One step of this browser's car, and what the driver sees of it. `alone` skips contact (practice, and catching up after the page slept). */
@@ -916,7 +937,7 @@ function frame(stamp) {
         nextLine()
         exchange(Date.now())
         showLights(t)
-        lastCue = draw(now)
+        lastCue = carAhead(draw(now))
         showHud(lastCue, t)
         const g = entry()
         const lost = Date.now() - lastAnswer > LOST_MS && t > -6

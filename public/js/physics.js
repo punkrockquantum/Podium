@@ -73,6 +73,7 @@ export const BASE = Object.freeze({
   heavyHitV: 25, // m/s: and this much faster damages the front wing
   touchLoss: 2, // m/s slower than the car ahead after touching the back of it
   rubDrag: 12, // m/s² lost while leaning on a car alongside
+  aheadLeadS: 0.35, // seconds of warning the pit wall gives of a slower car ahead on this car's line
 })
 
 /** How strongly one unit of each attribute (1.00 → 2.00) moves the car. Tuned so a +6% car is about 7% faster. */
@@ -299,6 +300,22 @@ export function contact(car, other) {
   }
   /* Run into from behind: not this car's doing. */
   return 0
+}
+
+/**
+ * Whether the pit wall should tell `car`'s driver to lift for `other`: a car ahead of it, on its
+ * piece of road, that it is closing on fast enough to hit unless it brakes about now. The cue comes
+ * `aheadLeadS` before the last moment at which braking still keeps the two apart. Going round is
+ * the other answer: a car that is not on this car's line is no reason to lift.
+ */
+export function closingOn(car, other) {
+  if (car.finished || car.crash > 0 || car.grace > 0 || car.t < car.hold + BASE.startGraceS || other.crashed) return false
+  let gap = (other.dist - car.dist) % LAP_M
+  if (gap > LAP_M / 2) gap -= LAP_M
+  else if (gap < -LAP_M / 2) gap += LAP_M
+  if (gap <= 0 || Math.abs(car.lat - other.lat) >= BASE.carWidth + 0.3) return false
+  const closing = car.v - other.v
+  return closing > 1.5 && gap - BASE.carLength < closing * BASE.aheadLeadS + (closing * closing) / (2 * BASE.brake) + 1
 }
 
 /** What an autopilot asks of the car: one object, filled again every step, so a race makes no garbage. */
