@@ -11,10 +11,10 @@
  * the seat it watches the team's car instead. Before the start the driver can practise.
  */
 import { TRACK, LAP_M, RACING, ROAD_HALF_M, KERB_M, WALL_M, pointAt } from "/js/track.js"
-import { BASE, carSetup, createCar, step, autopilot, brakeCue, timeAt, lateralAt, DT, RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M } from "/js/physics.js"
+import { BASE, carSetup, createCar, step, contact, autopilot, brakeCue, timeAt, lateralAt, distanceAt, DT, RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M } from "/js/physics.js"
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
-import { runningOrder, timelineFor, LIGHTS } from "/js/raceday.js"
+import { runningOrder, timelineFor, teamsOnly, beatLine, LIGHTS } from "/js/raceday.js"
 import { raceTime } from "/js/report.js"
 import { drawCar, carMark, carIcon } from "/js/f1car.js"
 import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, patchSlot, setText, qrImage, WORDS, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
@@ -255,8 +255,9 @@ function renderLobby(t) {
         controlsCard(),
         el("ol", { class: "drive-how", id: "driveHow" },
           el("li", {}, "Every corner has a speed. When the pit wall says ", el("b", {}, "LIFT"), ", lift off: the car brakes for you."),
-          el("li", {}, "Too fast and the car slides wide, over the kerb and into the barrier. A crash costs about three seconds; nobody is out of the race."),
-          el("li", {}, "The green line on the road is the fast way round: out wide, in to the corner, out wide again. Three laps.")),
+          el("li", {}, "Too fast and the car slides wide, over the kerb and into the barrier. A crash costs about four seconds; nobody is out of the race."),
+          el("li", {}, "The green line on the road is the fast way round: out wide, in to the corner, out wide again. Three laps."),
+          el("li", {}, "Twelve cars race: the teams, and grey computer cars that fill the grid. Go round them: touch the car ahead and you lose speed, drive into the back of it and you crash.")),
         el("h3", {}, "Your car"), el("div", { id: "carSlot" }))))
   }
   const seatHeld = Boolean(state.seats?.[t.id])
@@ -283,10 +284,12 @@ function renderResult(t) {
   if (shape === key) return
   shape = key
   const time = raceTime(row?.time)
+  const teams = teamsOnly(state.race.result.classification).length
   app.replaceChildren(el("div", { class: "workspace-single" }, el("section", { class: "panel drive-lobby", id: "driveResult" },
     el("div", { class: "hub-team" }, carIcon({ color: t.color, mark: carMark(t), width: 92 }), el("h2", {}, t.name)),
     row ? el("div", { class: "hub-stats" },
-      el("div", { class: "hub-stat big" }, el("b", { id: "resultPos" }, `P${row.position}`), el("span", {}, `of ${state.race.result.classification.length} in the race`)),
+      el("div", { class: "hub-stat big" }, el("b", { id: "resultPos" }, `P${row.teamPosition}`), el("span", {}, `of ${teams} team${teams === 1 ? "" : "s"}`)),
+      row.npcs ? el("div", { class: "hub-stat" }, el("b", { id: "resultBeat" }, `${row.beat} of ${row.npcs}`), el("span", {}, "computer cars beaten")) : null,
       el("div", { class: "hub-stat" }, el("b", {}, time), el("span", {}, row.driver ? "driven" : "on autopilot")),
       el("div", { class: "hub-stat" }, el("b", {}, `P${row.grid}`), el("span", {}, "on the grid"))) : el("p", {}, "This team did not race."),
     el("a", { class: "btn primary big-btn link-btn", id: "readoutLink", href: `/race.html?team=${encodeURIComponent(t.id)}` }, "Open your readout"))))
@@ -301,6 +304,11 @@ const CY = Float32Array.from(TRACK.ys, (y) => y * TRACK.scale)
 const RX = Float32Array.from(CX, (x, i) => x + TRACK.nx[i] * RACING[i])
 const RY = Float32Array.from(CY, (y, i) => y + TRACK.ny[i] * RACING[i])
 const SPOT = { x: 0, y: 0, heading: 0 }
+/** How far ahead of `b` on the road `a` is, in metres round the lap (negative: behind), whatever laps the two are on. */
+const roadGap = (a, b) => {
+  const gap = (a - b) % LAP_M
+  return gap > LAP_M / 2 ? gap - LAP_M : gap < -LAP_M / 2 ? gap + LAP_M : gap
+}
 /** Where a car at `dist` along the lap and `lat` across the road is, in game metres (into SPOT). */
 function spot(dist, lat) {
   pointAt(dist, lat, SPOT)
@@ -352,6 +360,20 @@ function updateField(now) {
       c.crashed = mine.crash > 0
       c.braking = INPUT.brake > 0 || (INPUT.throttle === 0 && mine.v > 1)
       c.mode = "d"
+      continue
+    }
+    if (c.g.npc && c.line) {
+      /* A computer car is exactly where its run puts it at this moment of the race: no need to wait to be told. */
+      const t = raceT()
+      const before = c.lat
+      const was = c.d
+      c.d = distanceAt(c.line, t)
+      c.lat = lateralAt(c.line, t)
+      const speed = (distanceAt(c.line, t + 0.25) - c.d) / 0.25
+      c.yaw = c.d - was > 0.05 ? clamp((c.lat - before) / (c.d - was), -0.5, 0.5) : 0
+      c.braking = speed < c.v - 0.1
+      c.v = speed
+      c.f = c.line.finishT !== null && t >= c.line.finishT ? c.line.finishT : null
       continue
     }
     const s = snap?.cars?.find((x) => x.id === c.id)
@@ -408,13 +430,25 @@ let flash = 0
 let lastMarkX = 0
 let lastMarkY = 0
 let marking = false
-/** After each step of this browser's car: what the driver should see and feel of it. */
-function feel(wasCrashed, wasSurface) {
+/** Seconds for which the screen still says CONTACT after touching another car. */
+let bumped = 0
+let touches = 0
+/** After each step of this browser's car: what the driver should see and feel of it. `hit` is 1 when it has just touched another car. */
+function feel(wasCrashed, wasSurface, hit = 0) {
   if (mine.crash > 0 && !wasCrashed) {
     const p = spot(mine.dist, mine.lat)
     burst(p.x, p.y)
     shake = 1
     flash = 1
+  } else if (hit === 1) {
+    /* A touch: a few sparks and a jolt, once, however long the cars stay together. */
+    if (bumped <= 0.5) {
+      touches += 1
+      const p = spot(mine.dist + 2, mine.lat)
+      burst(p.x, p.y, 6)
+      shake = Math.max(shake, 0.4)
+    }
+    bumped = 0.9
   } else if (mine.surface === 1 && wasSurface !== 1) shake = Math.max(shake, 0.35)
   /* Sliding tyres leave their marks. */
   if (mine.slide > 0.25 && mine.crash <= 0) {
@@ -573,9 +607,9 @@ function draw(now) {
   for (let pass = 0; pass < 2; pass++) {
     for (const c of field) {
       if ((c === me) !== (pass === 1)) continue
-      /* Only what is near enough to be on the screen. */
-      const gap = c.d - me.d
-      if (c !== me && (gap > ahead * 2 + 40 || gap < -60) && Math.abs(gap) < RACE_M) continue
+      /* Only what is near enough on the road to be on the screen, whatever lap it is on. */
+      const gap = roadGap(c.d, me.d)
+      if (c !== me && (gap > ahead * 2 + 40 || gap < -60 || c.f !== null)) continue
       const p = spot(c.d, c.lat)
       g.save()
       g.translate(p.x, p.y)
@@ -648,6 +682,7 @@ function showStanding(me) {
     view.dataset.lat = mine.lat.toFixed(2)
     view.dataset.speed = mine.v.toFixed(1)
     view.dataset.crashes = String(mine.crashes)
+    view.dataset.touches = String(touches)
     view.dataset.surface = String(mine.surface)
   }
 }
@@ -665,10 +700,11 @@ function showHud(cue, t) {
   const sliding = active && !crashed && mine.slide > 0.3
   const offRoad = active && !crashed && mine.surface === 2
   const stuck = active && !crashed && Math.abs(mine.lat) > WALL_M - 0.6 && Math.abs(mine.v) < 2
-  const words = crashed || sliding || offRoad || stuck
+  const touching = active && !crashed && bumped > 0
+  const words = crashed || sliding || offRoad || stuck || touching
   hud.cue.classList.toggle("hidden", !(active && (cue || words)))
   hud.cue.classList.toggle("lift", Boolean(active && cue?.lift) && !words)
-  hud.cue.classList.toggle("wide", Boolean(sliding || offRoad || stuck))
+  hud.cue.classList.toggle("wide", Boolean(sliding || offRoad || stuck || touching))
   hud.cue.classList.toggle("crash", Boolean(crashed))
   if (crashed) {
     setText(hud.cueWord, "CRASH")
@@ -682,6 +718,10 @@ function showHud(cue, t) {
     setText(hud.cueWord, "OFF TRACK")
     setText(hud.cueSub, "Steer back on to the road")
     hud.cueBar.style.width = "0%"
+  } else if (touching) {
+    setText(hud.cueWord, "CONTACT")
+    setText(hud.cueSub, "You lose speed: go round")
+    hud.cueBar.style.width = "0%"
   } else if (sliding) {
     setText(hud.cueWord, "SLIDING")
     setText(hud.cueSub, "Too fast for the corner")
@@ -693,13 +733,32 @@ function showHud(cue, t) {
   }
 }
 
-/** One step of this browser's car, and what the driver sees of it. */
+/**
+ * Contact is decided here, for this browser's car only, against every other car where this page
+ * has it: a touch or a crash is this driver's to pay for. The others are never moved by it.
+ */
+const OTHER = { dist: 0, lat: 0, v: 0, crashed: false }
+function touchOthers() {
+  let worst = 0
+  for (const c of field) {
+    /* A car that has finished is off the road. */
+    if (c.me || c.f !== null) continue
+    OTHER.dist = c.d
+    OTHER.lat = c.lat
+    OTHER.v = c.v
+    OTHER.crashed = c.crashed
+    worst = Math.max(worst, contact(mine, OTHER))
+  }
+  return worst
+}
+
+/** One step of this browser's car, and what the driver sees of it. `alone` skips contact (practice, and catching up after the page slept). */
 let lastCue = null
-function drive(input) {
+function drive(input, alone = false) {
   const wasCrashed = mine.crash > 0
   const wasSurface = mine.surface
   step(mine, setup, input)
-  feel(wasCrashed, wasSurface)
+  feel(wasCrashed, wasSurface, alone ? 0 : touchOthers())
 }
 
 /** Advance this browser's car to the race clock: the driver's hands, or the autopilot across a gap the page slept through. */
@@ -708,7 +767,7 @@ function advance(t) {
   let steps = 0
   while (mine.t + DT <= t && !mine.finished && steps < 20_000) {
     const behind = t - mine.t
-    drive(behind > CATCH_UP_S ? autopilot(mine, setup) : readInput(lastCue))
+    drive(behind > CATCH_UP_S ? autopilot(mine, setup) : readInput(lastCue), behind > CATCH_UP_S)
     steps += 1
   }
 }
@@ -774,6 +833,7 @@ function frame(stamp) {
     if (viewOpen() && state) {
       const now = serverNow()
       shake = Math.max(0, shake - elapsed * 2.2)
+      bumped = Math.max(0, bumped - elapsed)
       flash = Math.max(0, flash - elapsed * 1.6)
       for (const p of SPARKS) {
         if (p.life <= 0) continue
@@ -786,7 +846,7 @@ function frame(stamp) {
         owed += elapsed
         while (owed >= DT) {
           owed -= DT
-          drive(readInput(lastCue))
+          drive(readInput(lastCue), true)
           if (mine.dist >= LAP_M) mine.dist -= LAP_M
         }
         lastCue = draw(now)

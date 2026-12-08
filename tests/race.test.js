@@ -9,9 +9,9 @@ import * as C from "../public/js/catalog.js"
 import { allBoards, tableResult } from "../public/js/model.js"
 import { TRACK, LAP_M, SPACING_M, ROAD_HALF_M, KERB_M, WALL_M, RACING, indexAt, pointAt, along, bendOf, computeRacingLine } from "../public/js/track.js"
 import { RACING_LINE } from "../public/js/line.js"
-import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, GRID_LAT_M, carSetup, createCar, step, crash, surfaceAt, autopilot, perfect, simulate, distanceAt, lateralAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
+import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, GRID_LAT_M, carSetup, createCar, step, crash, contact, surfaceAt, autopilot, perfect, simulate, distanceAt, lateralAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
 import { ATTRIBUTES, attributeFor, carFor, carLine, startHold, ZONE_PCT, OFF_PCT_MAX, BREACH_PCT } from "../public/js/car.js"
-import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, runningOrder, POINTS, START_LEAD_MS, LIGHTS, DROP_S, FINISH_GRACE_S, CEILING_PACE, CEILING_M } from "../public/js/raceday.js"
+import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, runningOrder, computerCars, computerCount, teamsOnly, beatLine, COMPUTER_CARS, COMPUTER_PACE, GRID_SIZE, COMPUTER_MIN, FRONT_TEAMS, POINTS, START_LEAD_MS, LIGHTS, DROP_S, FINISH_GRACE_S, CEILING_PACE, CEILING_M } from "../public/js/raceday.js"
 import { podium, readoutFor } from "../public/js/report.js"
 import { GOOD, IDS, pick, finishedAt } from "./routes.js"
 
@@ -388,6 +388,112 @@ test("crashes: the barrier at speed is a crash, slowly it just stops the car; a 
   assert.ok(clumsy.crashes >= 1 && clumsy.finishT > standardRun.finishT + 5, `late on the brakes: ${clumsy.crashes} crashes, ${(clumsy.finishT - standardRun.finishT).toFixed(1)} s behind the autopilot`)
 })
 
+test("contact between cars is decided for the car that is driven: a touch costs speed, driving into the back of a car is a crash, and the other car is never moved", () => {
+  const racing = (dist, lat = 0, v = 0) => Object.assign(createCar(), { dist, lat, v, t: 30 })
+  const ahead = (dist, lat = 0, v = 0, crashed = false) => ({ dist, lat, v, crashed })
+  const frozen = (other) => JSON.stringify(other)
+  assert.ok(BASE.carLength > 4 && BASE.carLength < 6 && BASE.carWidth > 1.6 && BASE.carWidth < 2.2, "a car is about five metres by two")
+
+  /* Clear of each other: nothing. */
+  for (const [dd, dl] of [[BASE.carLength + 0.1, 0], [-BASE.carLength - 0.1, 0], [0, BASE.carWidth + 0.1], [3, -BASE.carWidth - 0.1], [200, 0]]) {
+    const car = racing(BACK_STRAIGHT, 0, 60)
+    assert.equal(contact(car, ahead(BACK_STRAIGHT + dd, dl, 40)), 0)
+    assert.deepEqual([car.v, car.dist, car.lat, car.crashes], [60, BACK_STRAIGHT, 0, 0])
+  }
+
+  /* A light touch on the car ahead: this car drops in behind it, a little slower, and the car ahead knows nothing of it. */
+  const touch = racing(BACK_STRAIGHT, 0.3, 58)
+  const slower = ahead(BACK_STRAIGHT + 4.2, 0, 50)
+  const before = frozen(slower)
+  assert.equal(contact(touch, slower), 1)
+  assert.equal(touch.v, 50 - BASE.touchLoss, "it loses its extra speed and a little more")
+  assert.ok(Math.abs(slower.dist - touch.dist - BASE.carLength) < 1e-9, "and is no longer in the other car")
+  assert.equal(touch.crashes + touch.crash, 0)
+  assert.equal(frozen(slower), before, "the car ahead holds its line: it is not moved, slowed or told")
+  assert.equal(contact(touch, slower), 0, "once behind it and slower, the two are apart")
+
+  /* Driving into the back of it much faster is a crash for the car that did it: stopped, three seconds, back on the track. */
+  const hit = racing(BACK_STRAIGHT, 0, 50 + BASE.hitV)
+  assert.equal(contact(hit, slower), 2)
+  assert.deepEqual([hit.v, hit.crash, hit.crashes, hit.damaged], [0, BASE.crashS, 1, false])
+  assert.equal(frozen(slower), before)
+  assert.equal(contact(racing(BACK_STRAIGHT, 0, 49 + BASE.hitV), slower), 1, "a little slower than that is still only a touch")
+  const wreck = racing(BACK_STRAIGHT, 0, 50 + BASE.heavyHitV)
+  assert.equal(contact(wreck, slower), 2)
+  assert.equal(wreck.damaged, true, "a very heavy one costs the front wing as well")
+  /* No contact with a car that is being recovered, in either direction; then a grace period before it can be touched again. */
+  assert.equal(contact(hit, ahead(hit.dist + 2, 0, 0)), 0, "a crashed car cannot hit anything")
+  assert.equal(contact(racing(BACK_STRAIGHT, 0, 70), ahead(BACK_STRAIGHT + 3, 0, 0, true)), 0, "and a car that has crashed is not there to be hit")
+  run(hit, standard, IDLE, BASE.crashS + DT)
+  assert.deepEqual([hit.crash, hit.grace > BASE.graceS - 0.1], [0, true], "back on the track, with a moment's grace")
+  hit.v = 30
+  assert.equal(contact(hit, ahead(hit.dist + 3, hit.lat, 0)), 0, "during the grace nothing touches it")
+  run(hit, standard, IDLE, BASE.graceS + DT)
+  hit.v = 30
+  assert.equal(contact(hit, ahead(hit.dist + 3, hit.lat, 25)), 1, "after it, contact counts again")
+  /* The start: nobody can be touched for the first seconds, counted from when the car may leave its slot. */
+  assert.equal(BASE.startGraceS, 4)
+  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 3.9 }), ahead(13, 0, 5)), 0)
+  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 4.1 }), ahead(13, 0, 5)), 2)
+  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 5, hold: 1.5 }), ahead(13, 0, 5)), 0, "a car held by a start penalty gets its grace from when it is let go")
+  assert.equal(contact(Object.assign(racing(RACE_M, 0, 30), { finished: true }), ahead(RACE_M + 2, 0, 5)), 0, "a finished car is out of it")
+
+  /* Alongside: leaning on the other car pushes this one back off it and scrubs its speed for as long as it leans. */
+  const lean = Object.assign(racing(BACK_STRAIGHT, 1.5, 60), { yaw: -0.2 })
+  const beside = ahead(BACK_STRAIGHT + 1, 0, 60)
+  assert.equal(contact(lean, beside), 1)
+  assert.ok(Math.abs(lean.lat - BASE.carWidth) < 1e-9 && lean.yaw === 0, "it is put back beside the other car, pointing along the road")
+  assert.ok(Math.abs(lean.v - (60 - BASE.rubDrag * DT)) < 1e-9)
+  assert.equal(frozen(beside), frozen(ahead(BACK_STRAIGHT + 1, 0, 60)))
+  const rubbing = Object.assign(racing(BACK_STRAIGHT, 1.95, 60), { yaw: 0 })
+  let touches = 0
+  for (let i = 0; i < 60; i++) {
+    step(rubbing, standard, hands(1, 0, -1))
+    touches += contact(rubbing, ahead(rubbing.dist, 0, rubbing.v)) ? 1 : 0
+  }
+  const free = run(Object.assign(racing(BACK_STRAIGHT, 1.95, 60), { yaw: 0 }), standard, GO, 1)
+  assert.ok(touches > 20 && rubbing.lat >= BASE.carWidth - 0.2, `steering into a car alongside does not get through it (${touches} touches, ${rubbing.lat.toFixed(2)} m)`)
+  assert.ok(rubbing.v < free.v - 3, `and leaning on it for a second costs speed (${rubbing.v.toFixed(1)} against ${free.v.toFixed(1)} m/s)`)
+  /* A car drifting into this one from the side moves it over without a penalty. */
+  const squeezed = racing(BACK_STRAIGHT, 1.2, 60)
+  assert.equal(contact(squeezed, beside), 0)
+  assert.deepEqual([squeezed.v, Math.round(squeezed.lat * 100) / 100], [60, BASE.carWidth])
+
+  /* Run into from behind by a faster car: nothing is lost; this car is moved out of its way while there is road. */
+  const slow = racing(BACK_STRAIGHT, 0.4, 40)
+  const quicker = ahead(BACK_STRAIGHT - 4, 0, 60)
+  assert.equal(contact(slow, quicker), 1)
+  assert.deepEqual([slow.v, slow.dist, slow.crashes], [40, BACK_STRAIGHT, 0], "it is not this driver's doing")
+  assert.ok(slow.lat > 0.4 && slow.lat < 0.5, "it is eased aside, away from the car behind")
+  const edge = racing(BACK_STRAIGHT, ROAD_HALF_M - 0.5, 40)
+  contact(edge, ahead(BACK_STRAIGHT - 4, ROAD_HALF_M - 1.5, 60))
+  assert.equal(edge.lat, ROAD_HALF_M - 0.5, "but never off the road")
+  assert.equal(contact(racing(BACK_STRAIGHT, 0, 60), ahead(BACK_STRAIGHT - 4, 0, 40)), 0, "a slower car behind is just being left behind")
+
+  /* Cars a lap apart are on the same piece of road. */
+  assert.equal(contact(racing(BACK_STRAIGHT + LAP_M, 0, 70), ahead(BACK_STRAIGHT + 3, 0, 30)), 2, "a backmarker can be hit")
+  assert.equal(contact(racing(5, 0, 55), ahead(LAP_M * 2 + 8.5, 0, 50)), 1)
+
+  /* A whole race in traffic: a driver stuck behind a slower car on the same line is held up by it, and still finishes. */
+  const leader = simulate(carSetup({ aero: 0.97, power: 0.97 }), { slot: 1 })
+  const follower = createCar({ slot: 2 })
+  const drive = onKeys()
+  let crashes = 0
+  let bumps = 0
+  const OTHER = ahead(0)
+  while (!follower.finished && follower.t < 200) {
+    step(follower, standard, drive(follower, standard))
+    OTHER.dist = distanceAt(leader, follower.t)
+    OTHER.lat = lateralAt(leader, follower.t)
+    OTHER.v = (distanceAt(leader, follower.t + 0.25) - OTHER.dist) / 0.25
+    const c = contact(follower, OTHER)
+    bumps += c === 1 ? 1 : 0
+    crashes += c === 2 ? 1 : 0
+  }
+  assert.ok(follower.finished && bumps > 0, "nobody retires, in traffic either")
+  console.log(`[race] a faster car behind a slower one for three laps: ${bumps} touches, ${crashes} crashes from contact, finished in ${follower.finishT.toFixed(1)} s (the slower car ${leader.finishT.toFixed(1)} s)`)
+})
+
 test("the braking cue: lift on it and the lap is clean; it knows the racing line; a strong pit wall shows it early, a weak one late or not at all", () => {
   const onCue = simulate(standard, { control: oneThumb() })
   assert.equal(onCue.offs + onCue.crashes, 0, "a driver who lifts exactly on the cue never leaves the road")
@@ -486,17 +592,20 @@ test("the grid is the ladder, and every car has an autopilot run that follows fr
     { id: "t3", name: "None", color: "#333333", choices: {} },
     { id: "t4", name: "Breach", color: "#444444", choices: { ...finishedAt(["compute"]), location: "cheap", cooling: "air", power: "boost" } },
   ] }
-  const grid = buildGrid(state)
-  assert.deepEqual(grid.map((g) => [g.id, g.slot]), [["t2", 1], ["t1", 2], ["t4", 3], ["t3", 4]], "most seconds found starts on pole")
+  const grid = buildGrid(state, 1_800_000_000_000)
+  assert.deepEqual(teamsOnly(grid).map((g) => [g.id, g.slot]), [["t2", 1], ["t1", 2], ["t4", 3], ["t3", 8]], "most seconds found starts on pole; behind the top three, the teams are mixed with the computer cars")
+  assert.equal(grid.length, GRID_SIZE, "computer cars fill the grid")
+  assert.deepEqual(grid.map((g) => g.slot), grid.map((_, i) => i + 1))
   assert.deepEqual(Object.keys(grid[0]).sort(), ["car", "color", "done", "hold", "id", "name", "points", "seconds", "slot"])
-  assert.deepEqual(grid[3].car, { aero: 1, power: 1, consistency: 1, pitwall: 1 })
+  assert.deepEqual(Object.keys(grid[3]).sort(), ["bias", "car", "color", "hold", "id", "name", "npc", "number", "share", "slot"], "a computer car is a grid entry too, with its line")
+  assert.deepEqual(grid[7].car, { aero: 1, power: 1, consistency: 1, pitwall: 1 })
   assert.equal(grid[2].hold, 1.5, "a breach is held at the start")
   assert.ok(grid[0].car.power > grid[1].car.power, "the upgrade is in the car")
   assert.deepEqual(JSON.parse(JSON.stringify(grid)), grid, "the grid is plain data: it is what is saved")
   const lines = Object.fromEntries(grid.map((g) => [g.id, timelineFor(g)]))
   assert.deepEqual(timelineFor(JSON.parse(JSON.stringify(grid[0]))), lines.t2, "a saved grid entry gives the same run again")
   assert.ok(lines.t2.finishT < lines.t1.finishT && lines.t1.finishT < lines.t3.finishT, "the better the car, the sooner it finishes")
-  assert.equal(lines.t3.samples[0], -4 * GRID_GAP_M, "each car starts from its own slot")
+  assert.equal(lines.t3.samples[0], -8 * GRID_GAP_M, "each car starts from its own slot")
 
   /* The official view of a car: the autopilot from the start, a driver's report while it is fresh, the autopilot again from where a driver went quiet. */
   const [pole] = grid
@@ -587,9 +696,9 @@ test("the race ends when every car has finished or the first finisher's grace ha
   cars[0] = { id: "t1", d: RACE_M, v: 0, f: 103.4567, m: "a" }
   const result = classify(grid, cars)
   assert.deepEqual(result.map((r) => r.id), ["t2", "t1", "t3", "t4"], "finishers by time, then the rest by distance")
-  assert.deepEqual(result[0], { id: "t2", position: 1, grid: 2, time: 100, gap: 0, laps: 3, dist: RACE_M, driver: true, racePoints: 25 })
-  assert.deepEqual(result[1], { id: "t1", position: 2, grid: 1, time: 103.457, gap: 3.457, laps: 3, dist: RACE_M, driver: false, racePoints: 18 })
-  assert.deepEqual(result[2], { id: "t3", position: 3, grid: 3, time: null, gap: null, laps: 1, dist: 3000, driver: false, racePoints: 15 })
+  assert.deepEqual(result[0], { id: "t2", position: 1, grid: 2, time: 100, gap: 0, laps: 3, dist: RACE_M, driver: true, teamPosition: 1, racePoints: 25, beat: 0, npcs: 0 })
+  assert.deepEqual(result[1], { id: "t1", position: 2, grid: 1, time: 103.457, gap: 3.457, laps: 3, dist: RACE_M, driver: false, teamPosition: 2, racePoints: 18, beat: 0, npcs: 0 })
+  assert.deepEqual(result[2], { id: "t3", position: 3, grid: 3, time: null, gap: null, laps: 1, dist: 3000, driver: false, teamPosition: 3, racePoints: 15, beat: 0, npcs: 0 })
   assert.deepEqual([result[3].laps, result[3].racePoints], [0, 12])
   assert.deepEqual(POINTS, [25, 18, 15, 12, 10, 8, 6, 4, 2, 1])
   assert.deepEqual(classify(grid, grid.map((g) => ({ id: g.id, d: -g.slot * GRID_GAP_M, v: 0, f: null, m: "a" }))).map((r) => r.id), ["t1", "t2", "t3", "t4"], "level cars are classified in grid order")
@@ -600,10 +709,107 @@ test("the race ends when every car has finished or the first finisher's grace ha
   const race = { grid, result: { finishedAt: 1, classification: result } }
   assert.deepEqual(podium(race).map((p) => [p.place, p.id]), [[2, "t1"], [1, "t2"], [3, "t3"]], "second, first, third: podium order")
   const readout = readoutFor({ id: "t2", name: "T2", color: "#fff", choices: finishedAt(["network", "dc"]) }, race, IDS)
-  assert.equal(readout.summary, "You found 0.80 s per lap and started P2; you finished P1 of 4, a win.")
+  assert.equal(readout.summary, "You found 0.80 s per lap and started P2; you finished P1 of 4 teams, a win.")
   assert.deepEqual([readout.result.position, readout.result.grid, readout.result.time, readout.result.driver, readout.result.points], [1, 2, 100, true, 60 + 25 * 4])
   assert.equal(readout.car.attributes.length, 4)
-  assert.equal(readoutFor({ id: "t3", name: "T3", color: "#fff", choices: {} }, race, IDS).summary, "You found 0.70 s per lap and started P3; you finished P3 of 4 on autopilot.")
+  assert.equal(readoutFor({ id: "t3", name: "T3", color: "#fff", choices: {} }, race, IDS).summary, "You found 0.70 s per lap and started P3; you finished P3 of 4 teams on autopilot.")
+  assert.equal(beatLine(result[0]), "", "a race with no computer cars says nothing about them")
+})
+
+test("computer cars fill the grid to twelve: invented names, a pace from a little under the standard car to about the reference build, the same cars again from the same start time", () => {
+  const stateOf = (n) => ({ settings: { budget: "standard", stations: IDS }, teams: Array.from({ length: n }, (_, i) => ({ id: `t${i + 1}`, name: `Team ${i + 1}`, color: C.TEAM_COLORS[i], choices: i % 2 ? finishedAt(["network", "dc"]) : GOOD })) })
+  /* How many: twelve cars on the grid, and never fewer than two computer cars. */
+  assert.deepEqual([GRID_SIZE, COMPUTER_MIN, FRONT_TEAMS], [12, 2, 3])
+  assert.deepEqual([1, 2, 3, 5, 9, 10].map(computerCount), [11, 10, 9, 7, 3, 2], "ten teams get two, three teams get nine")
+  const shape = (n) => buildGrid(stateOf(n), 1_800_000_000_000).map((g) => (g.npc ? "c" : "T")).join("")
+  assert.equal(shape(1), "Tccccccccccc")
+  assert.equal(shape(3), "TTTccccccccc", "the top three teams start ahead of every computer car")
+  assert.equal(shape(5), "TTTccTcccTcc", "behind them the grid is mixed")
+  assert.equal(shape(10), "TTTTTcTTTcTT")
+  for (const n of [1, 3, 10]) {
+    const grid = buildGrid(stateOf(n), 1_800_000_000_000)
+    assert.equal(grid.length, 12, `${n} teams`)
+    assert.equal(grid.filter((g) => g.npc).length, computerCount(n))
+    assert.deepEqual(teamsOnly(grid).map((g) => g.id).sort(), stateOf(n).teams.map((t) => t.id).sort(), "every team is on it")
+    assert.equal(new Set(grid.map((g) => g.id)).size, 12)
+    assert.deepEqual(grid.map((g) => g.slot), Array.from({ length: 12 }, (_, i) => i + 1))
+    const order = teamsOnly(grid).map((g) => g.seconds)
+    assert.deepEqual(order, [...order].sort((a, b) => b - a), "the teams keep their ladder order")
+  }
+
+  /* Who they are: invented, with a number and a muted livery, and nobody real. */
+  assert.ok(COMPUTER_CARS.length >= 11)
+  assert.equal(new Set(COMPUTER_CARS.map((c) => c.name)).size, COMPUTER_CARS.length)
+  assert.equal(new Set(COMPUTER_CARS.map((c) => c.number)).size, COMPUTER_CARS.length)
+  for (const c of COMPUTER_CARS) {
+    assert.ok(!/ferrari|mercedes|red ?bull|mclaren|williams|alpine|haas|sauber|aston|audi|cadillac|racing bulls|alpha|toro|renault|lotus|honda|porsche/i.test(c.name), `${c.name} is no real team`)
+    assert.ok(c.name.length <= 18 && Number.isInteger(c.number) && c.number > 9 && c.number < 100)
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.color.slice(i, i + 2), 16))
+    assert.ok(/^#[0-9a-f]{6}$/.test(c.color) && Math.max(r, g, b) - Math.min(r, g, b) < 60, `${c.name}'s livery is muted`)
+    assert.ok(!C.TEAM_COLORS.includes(c.color))
+    assert.ok(c.share >= 0.5 && c.share <= 0.8 && Math.abs(c.bias) <= 0.5, "each has its own line, on the road")
+  }
+
+  /* The same start time gives the same cars; another race gives others. */
+  const cars = computerCars(9, 1_800_000_000_000)
+  assert.deepEqual(computerCars(9, 1_800_000_000_000), cars)
+  assert.deepEqual(JSON.parse(JSON.stringify(cars)), cars, "plain data: saved with the grid")
+  assert.deepEqual(cars.map((c) => c.id), ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"])
+  assert.ok(cars.every((c) => c.npc === true && c.hold === 0))
+  const others = [1, 2, 3, 4, 5].map((k) => computerCars(9, 1_800_000_000_000 + k * 61_000).map((c) => c.name).join())
+  assert.ok(new Set(others).size >= 4, "which cars turn up changes from race to race")
+  assert.deepEqual(computerCars(2, 7).map((c) => c.car.aero), [COMPUTER_PACE[1], COMPUTER_PACE[0]], "two cars: the quickest and the slowest")
+
+  /* Their pace: spread evenly, fastest first; from a little slower than the standard car to about the reference build, which still beats them. */
+  const paces = cars.map((c) => c.car.aero)
+  assert.deepEqual(paces, [...paces].sort((a, b) => b - a))
+  assert.ok(cars.every((c) => new Set(Object.values(c.car)).size === 1))
+  const reference = simulate(carSetup(carFor({ choices: GOOD }).values))
+  const spread = COMPUTER_CARS.flatMap((c) => COMPUTER_PACE.map((pace) => faster(timelineFor({ ...c, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, slot: 1 }))))
+  const slowest = spread.filter((_, i) => i % 2 === 0)
+  const fastest = spread.filter((_, i) => i % 2 === 1)
+  console.log(`[race] computer cars, from pole: slowest ${Math.min(...slowest).toFixed(2)}% to ${Math.max(...slowest).toFixed(2)}%, fastest ${Math.min(...fastest).toFixed(2)}% to ${Math.max(...fastest).toFixed(2)}% against the standard car (reference build ${faster(reference).toFixed(2)}%)`)
+  assert.ok(Math.min(...slowest) > -2.5 && Math.max(...slowest) < 0, "the slowest is a little slower than the standard car")
+  assert.ok(Math.min(...fastest) > faster(reference) - 2 && Math.max(...fastest) < faster(reference), "the fastest is about the reference build, and never quicker than it")
+  for (const c of cars) {
+    const line = timelineFor({ ...c, slot: 6 })
+    assert.equal(line.offs + line.crashes, 0, `${c.name} stays on the road`)
+    assert.ok(Math.max(...line.lats.map(Math.abs)) <= ROAD_HALF_M - 1)
+    assert.deepEqual(timelineFor(JSON.parse(JSON.stringify({ ...c, slot: 6 }))), line, "a saved computer car gives the same run again")
+  }
+  const [a, b] = [timelineFor({ ...cars[0], slot: 6 }), timelineFor({ ...cars[1], slot: 6 })]
+  assert.ok(Math.abs(lateralAt(a, 20) - lateralAt(b, 20)) > 0.05 || Math.abs(lateralAt(a, 40) - lateralAt(b, 40)) > 0.05, "they do not all drive the same line")
+})
+
+test("the results with computer cars: every car is classified, the podium, the points and the readouts are the teams', and each team is told how many computer cars it beat", () => {
+  const team = (id, slot) => ({ id, name: id.toUpperCase(), color: "#ffffff", slot, seconds: 1, points: 40, done: 2, car: { aero: 1, power: 1, consistency: 1, pitwall: 1 }, hold: 0 })
+  const computers = computerCars(3, 42)
+  const grid = [team("t1", 1), team("t2", 2), { ...computers[0], slot: 3 }, team("t3", 4), { ...computers[1], slot: 5 }, { ...computers[2], slot: 6 }]
+  const home = (id, f, m = "a") => ({ id, d: RACE_M, v: 0, f, m })
+  const cars = [home("n1", 99), home("t2", 100, "d"), home("n2", 101), home("t1", 102), home("n3", 103), { id: "t3", d: 4000, v: 40, f: null, m: "a" }]
+  const result = classify(grid, cars)
+  assert.deepEqual(result.map((r) => [r.id, r.position]), [["n1", 1], ["t2", 2], ["n2", 3], ["t1", 4], ["n3", 5], ["t3", 6]], "every car is classified, in the order it finished")
+  assert.deepEqual(result.map((r) => Boolean(r.npc)), [true, false, true, false, true, false], "computer cars are marked")
+  assert.deepEqual(teamsOnly(result).map((r) => [r.id, r.teamPosition, r.racePoints, r.beat, r.npcs]), [["t2", 1, 25, 2, 3], ["t1", 2, 18, 1, 3], ["t3", 3, 15, 0, 3]], "the teams are ranked among themselves, and the points go by that")
+  assert.ok(result.filter((r) => r.npc).every((r) => r.racePoints === 0 && r.teamPosition === undefined && r.beat === undefined), "a computer car scores nothing")
+  assert.deepEqual(teamsOnly(result).map(beatLine), ["Beat 2 of 3 computer cars", "Beat 1 of 3 computer cars", "Beat 0 of 3 computer cars"])
+  assert.equal(beatLine({ beat: 1, npcs: 1 }), "Beat 1 of 1 computer car")
+  assert.equal(result[1].gap, 1, "gaps are to the first car home, whoever it is")
+
+  const race = { grid, result: { finishedAt: 1, classification: result } }
+  assert.deepEqual(podium(race).map((p) => [p.place, p.id]), [[2, "t1"], [1, "t2"], [3, "t3"]], "the podium is the teams': a computer car that won is not on it")
+  assert.equal(podium(race)[1].beat, "Beat 2 of 3 computer cars")
+  const first = readoutFor({ id: "t2", name: "T2", color: "#fff", choices: finishedAt(["network", "dc"]) }, race, IDS)
+  assert.equal(first.summary, "You found 1.00 s per lap and started P2; you finished P1 of 3 teams, a win, and beat 2 of 3 computer cars.")
+  assert.deepEqual([first.result.position, first.result.of, first.result.overall, first.result.cars, first.result.beat, first.result.npcs, first.result.racePoints, first.result.points], [1, 3, 2, 6, 2, 3, 25, 40 + 25 * 4])
+  const last = readoutFor({ id: "t3", name: "T3", color: "#fff", choices: {} }, race, IDS)
+  assert.equal(last.summary, "You found 1.00 s per lap and started P4; you finished P3 of 3 teams on autopilot, and beat 0 of 3 computer cars.")
+  /* A team that beats them all is told so. */
+  const sweep = classify(grid, [home("t1", 90), home("t2", 91), home("t3", 92), home("n1", 93), home("n2", 94), home("n3", 95)])
+  assert.deepEqual(teamsOnly(sweep).map((r) => r.beat), [3, 3, 3])
+  assert.ok(readoutFor({ id: "t1", name: "T1", color: "#fff", choices: {} }, { grid, result: { finishedAt: 1, classification: sweep } }, IDS).wentWell.some((line) => line === "Beat every one of the 3 computer cars."))
+  /* The running order during the race is every car's, too. */
+  assert.deepEqual(runningOrder(cars).map((c) => c.id), ["n1", "t2", "n2", "t1", "n3", "t3"])
 })
 
 test("one line on the car for a readout: the best attribute on the grid, a breach that cost the team, or the standard car", () => {
@@ -617,25 +823,37 @@ test("one line on the car for a readout: the best attribute on the grid, a breac
   assert.equal(carLine("zz", grid), null)
 })
 
-test("a full grid of ten cars on autopilot: a race of about two minutes, classified in the order the cars deserve, cheap enough for a cloud host", () => {
+test("a full grid on autopilot, ten teams and two computer cars: a race of about two minutes, every car classified in the order it deserves, cheap enough for a cloud host", () => {
   const designs = [GOOD, finishedAt(["network", "dc", "compute"]), finishedAt(["network", "oem"]), finishedAt(["compute"]), {}, BREACH_ALL, { ...GOOD, location: "cheap" }, finishedAt(["dc"]), finishedAt(["oem", "dc"]), { link: "redundant" }]
   const state = { settings: { budget: "standard", stations: IDS }, teams: designs.map((choices, i) => ({ id: `t${i + 1}`, name: `Team ${i + 1}`, color: C.TEAM_COLORS[i], choices })) }
-  const grid = buildGrid(state)
+  const grid = buildGrid(state, 1_800_000_000_000)
+  assert.equal(grid.length, 12)
   const started = performance.now()
   const lines = new Map(grid.map((g) => [g.id, timelineFor(g)]))
   const ms = performance.now() - started
-  console.log(`[race] ten autopilot runs worked out in ${ms.toFixed(1)} ms (${(ms / 10).toFixed(2)} ms a car)`)
-  assert.ok(ms < 250, "ten runs are a few milliseconds of work")
+  console.log(`[race] twelve autopilot runs worked out in ${ms.toFixed(1)} ms (${(ms / 12).toFixed(2)} ms a car)`)
+  assert.ok(ms < 300, "twelve runs are a few milliseconds of work")
   const at = (t) => grid.map((g) => carAt(g, lines.get(g.id), undefined, t))
   let over = null
   let t = 0
   while (over === null && t < 400) over = raceOver(at((t += 0.5)), t)
   assert.ok(over > 95 && over < 135, `the race is over ${over.toFixed(1)} s after lights out`)
   const result = classify(grid, at(over))
-  assert.equal(result[0].id, "t1", "the best car wins on autopilot")
+  assert.equal(result.length, 12, "every car is classified")
+  assert.equal(result[0].id, "t1", "the best car wins on autopilot, ahead of every computer car")
   assert.equal(result.at(-1).id, "t6", "four breaches come last")
-  assert.ok(result.filter((r) => r.time !== null).length >= 9, "nearly every car finishes inside the grace")
+  assert.ok(result.filter((r) => r.time !== null).length >= 11, "nearly every car finishes inside the grace")
   assert.ok(result.every((r, i) => i === 0 || r.time === null || r.time >= result[i - 1].time))
   assert.ok(result[1].gap > 0.5, "the cars are spread out by what their teams built")
   assert.deepEqual(classify(grid, at(over)), result, "and the same grid always gives the same classification")
+  /* The teams' own order, their points and what each is told. */
+  const teams = teamsOnly(result)
+  assert.deepEqual(teams.map((r) => r.teamPosition), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.deepEqual(teams.map((r) => r.racePoints), POINTS, "the race points go to the teams, by their order among themselves")
+  assert.deepEqual([teams[0].beat, teams[0].npcs, teams.at(-1).beat], [2, 2, 0])
+  assert.ok(result.filter((r) => r.npc).every((r) => r.driver === false && r.time !== null))
+  /* The same saved grid gives the same race again, wherever it is worked out. */
+  const again = JSON.parse(JSON.stringify(grid))
+  const linesAgain = new Map(again.map((g) => [g.id, timelineFor(g)]))
+  assert.deepEqual(classify(again, again.map((g) => carAt(g, linesAgain.get(g.id), undefined, over))), result)
 })

@@ -30,7 +30,7 @@ import { isIP } from "node:net"
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from "node:crypto"
 import { STATIONS, TEAM_COLORS, SESSION, BUDGET_LEVELS, DEFAULT_BUDGET, MAX_TEAMS, TEAM_NAME_MAX, RECENT_MAX, budgetFor, validChoice, decision, upgrade } from "./public/js/catalog.js"
 import { boardFor, lockedDials, isFinished, finishedStations } from "./public/js/model.js"
-import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS, DROP_S } from "./public/js/raceday.js"
+import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS, DROP_S, GRID_SIZE, COMPUTER_MIN } from "./public/js/raceday.js"
 import { RACE_M as RACE_DISTANCE } from "./public/js/physics.js"
 import { phaseOf, playOpen } from "./public/js/session.js"
 
@@ -249,9 +249,18 @@ export function blankState() {
   }
 }
 
-/** The shape of a saved race result. A save holding any other shape has its race cleared on load. */
-export const RACE_FORMAT = 3
+/**
+ * The shape of a saved race. Format 4 has computer cars on the grid and ranks the teams among
+ * themselves; a format 3 race (teams only) is brought up to it on load. A save holding any other
+ * shape has its race cleared on load.
+ */
+export const RACE_FORMAT = 4
+const RACE_FORMAT_TEAMS_ONLY = 3
 const TEAM_KEYS = ["choices", "touched", "finished", "upgrades"]
+/** A computer car's id on the grid (a team's is t1, t2, …), a colour, and the most cars a saved grid may hold. */
+const COMPUTER_ID = /^n\d{1,2}$/
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+const MAX_GRID = Math.max(GRID_SIZE, MAX_TEAMS + COMPUTER_MIN)
 
 /** `entered` is null until the team enters the race (or the host's start enters it): { at, by }. */
 const blankTeam = (id, name, color) => ({ id, name, color, ...Object.fromEntries(TEAM_KEYS.map((key) => [key, {}])), entered: null })
@@ -332,10 +341,14 @@ function migrateRecent(saved, teams) {
 
 /** A saved race in today's format: a grid of cars, a start time and, once it is over, a classification. Anything else is not kept. */
 function migrateRace(saved, teams) {
-  if (!saved || typeof saved !== "object" || saved.format !== RACE_FORMAT || !Number.isFinite(saved.startsAt) || !Array.isArray(saved.grid) || !saved.grid.length) return null
-  if (!saved.grid.every((g) => g && teams.some((t) => t.id === g.id) && Number.isInteger(g.slot) && plainObject(g.car) === g.car && Number.isFinite(g.hold))) return null
+  if (!saved || typeof saved !== "object" || ![RACE_FORMAT, RACE_FORMAT_TEAMS_ONLY].includes(saved.format) || !Number.isFinite(saved.startsAt) || !Array.isArray(saved.grid) || !saved.grid.length || saved.grid.length > MAX_GRID) return null
+  const computer = (g) => saved.format === RACE_FORMAT && g.npc === true && COMPUTER_ID.test(String(g.id)) && typeof g.name === "string" && g.name.length <= 40 && Number.isInteger(g.number) && typeof g.color === "string" && HEX_COLOR.test(g.color) && Number.isFinite(g.share) && Number.isFinite(g.bias)
+  if (!saved.grid.every((g) => g && (g.npc ? computer(g) : teams.some((t) => t.id === g.id)) && Number.isInteger(g.slot) && plainObject(g.car) === g.car && Number.isFinite(g.hold))) return null
+  if (new Set(saved.grid.map((g) => g.id)).size !== saved.grid.length || !saved.grid.some((g) => !g.npc)) return null
   const result = saved.result && Array.isArray(saved.result.classification) && Number.isFinite(saved.result.finishedAt) ? saved.result : null
-  return { format: RACE_FORMAT, startedBy: oneLine(saved.startedBy, 24) || "host", startsAt: saved.startsAt, grid: saved.grid, result }
+  /* A race run before there were computer cars: every row is a team's, in the order they finished. */
+  const rows = (list) => (saved.format === RACE_FORMAT ? list : list.map((row) => ({ ...row, teamPosition: row.position, beat: 0, npcs: 0 })))
+  return { format: RACE_FORMAT, startedBy: oneLine(saved.startedBy, 24) || "host", startsAt: saved.startsAt, grid: saved.grid, result: result && { ...result, classification: rows(result.classification) } }
 }
 
 /** Saved seats: only for teams still in the game, and only the hash of the seat's token. */
@@ -1116,7 +1129,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     "POST /api/race/report": (req, res, { body }) => {
       const race = state.race
       if (!race || race.result) return send(res, 409, { error: "No race is running", ...snapshot() })
-      const g = race.grid.find((x) => x.id === body?.team)
+      /* Only a team's car has a seat: nobody reports for a computer car. */
+      const g = race.grid.find((x) => x.id === body?.team && !x.npc)
       if (!g) return send(res, 404, { error: "That team is not on the grid" })
       if (!holdsSeat(g.id, body?.token)) return send(res, 403, { error: "Another device holds this car's seat" })
       const { reports, lines } = liveRace()
@@ -1260,7 +1274,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     if (playOpen(state)) endPlay(by)
     const now = Date.now()
     for (const t of state.teams) if (!t.entered) t.entered = { at: now, by: "host" }
-    state.race = { format: RACE_FORMAT, startedBy: by, startsAt: now + START_LEAD_MS, grid: buildGrid(state), result: null }
+    /* Computer cars fill the grid; which ones, and how quick each is, follows from the start time and is saved with the grid. */
+    state.race = { format: RACE_FORMAT, startedBy: by, startsAt: now + START_LEAD_MS, grid: buildGrid(state, now + START_LEAD_MS), result: null }
     state.readout = null
     bump()
     return sendState(res)

@@ -989,3 +989,12 @@ svg.cota .car-label text { font-family: inherit; }
 svg.cota .car-smoke { animation: car-smoke 0.5s ease-in-out infinite alternate; }
 @keyframes car-smoke { from { opacity: 0.35; } to { opacity: 0.85; } }
 @media (prefers-reduced-motion: reduce) { svg.cota .car-smoke { animation: none; } }
+
+/* Computer cars: on the grid, in the tower and in the classification like every car, but quieter than the teams. */
+.grid-chip.computer { --c: #8b95a7; opacity: 1; border-style: dashed; border-left-style: solid; }
+.tower div.npc { background: transparent; border: 1px dashed var(--line); padding-block: 3px; font-weight: 600; color: #c2c8d4; }
+.tower div.npc .tname b { font-weight: 600; }
+#classification tr.npc td { color: var(--muted); }
+#classification tr.npc b { font-weight: 600; }
+.podium-block .podium-beat { margin-top: 4px; padding: 2px 8px; border-radius: 9px; background: rgba(0, 0, 0, 0.45); font-size: 12px; }
+.readout-links .readout-link span { display: block; }

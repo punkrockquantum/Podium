@@ -13,6 +13,7 @@ import { carIcon, carMark } from "/js/f1car.js"
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { briefView } from "/js/briefview.js"
 import { raceTime } from "/js/report.js"
+import { teamsOnly, beatLine, computerCount } from "/js/raceday.js"
 import { linkWords } from "/js/linkwords.js"
 import { el, clock, post, login, logout, session, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, button, teamChip, WORDS, patchSlot, replaceKeepingScroll, setText, mainHostOf } from "/js/ui.js"
 
@@ -164,7 +165,7 @@ function renderRace() {
       if (await confirmDialog(ask, WORDS.runRace)) act("/api/host/race", {}, "Five red lights…")
     }
     return panel("wide race-panel", el("h2", {}, "Race"),
-      el("p", { class: "muted small" }, !rows.length ? "The race needs at least one team. Teams add themselves on the table iPads." : "Start it whenever the room is ready, with or without a timer. Teams enter from their hub when they have done as many tables as they can; one member of each team drives, on the hub's iPad or a phone."),
+      el("p", { class: "muted small" }, !rows.length ? "The race needs at least one team. Teams add themselves on the table iPads." : `Start it whenever the room is ready, with or without a timer. Teams enter from their hub when they have done as many tables as they can; one member of each team drives, on the hub's iPad or a phone. ${computerCount(rows.length)} computer cars fill the grid to ${rows.length + computerCount(rows.length)}: they race on autopilot and score nothing.`),
       rows.length ? el("div", { class: "table-scroll" }, el("table", { class: "grid race-grid", id: "raceGrid" },
         el("thead", {}, el("tr", {}, ["Grid", "Team", "Car", "Entered", "Driver", ""].map((h) => el("th", {}, h)))),
         el("tbody", {}, rows.map((row) => {
@@ -190,9 +191,9 @@ function renderRace() {
       phase === "readout" ? null : el("button", { class: "btn go", id: "showReadouts", onclick: () => act("/api/host/readout", {}, "Readouts on the projector") }, "Show readouts"),
       el("button", { class: "btn danger", id: "clearRace", onclick: clearRace }, "Clear the race")),
     el("p", { class: "small muted" }, "Each team's readout opens on one screen, ready for a screenshot. Show readouts makes the projector cycle through them, then What we learned."),
-    el("div", { class: "readout-links", id: "readoutLinks" }, result.classification.map((row) => {
+    el("div", { class: "readout-links", id: "readoutLinks" }, teamsOnly(result.classification).map((row) => {
       const g = s.race.grid.find((x) => x.id === row.id)
-      return el("a", { class: "readout-link", href: `/race.html?team=${encodeURIComponent(row.id)}`, target: "_blank", style: `--c:${g.color}` }, el("b", {}, `${row.position}. ${g.name}`), el("span", { class: "small muted" }, `${raceTime(row.time)} · started P${row.grid} · ${row.driver ? "driven" : "autopilot"}`))
+      return el("a", { class: "readout-link", href: `/race.html?team=${encodeURIComponent(row.id)}`, target: "_blank", style: `--c:${g.color}` }, el("b", {}, `${row.teamPosition}. ${g.name}`), el("span", { class: "small muted" }, [raceTime(row.time), `started P${row.grid}`, row.driver ? "driven" : "autopilot", beatLine(row).toLowerCase()].filter(Boolean).join(" · ")))
     })))
 }
 

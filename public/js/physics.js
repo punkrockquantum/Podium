@@ -66,6 +66,14 @@ export const BASE = Object.freeze({
   damageGrip: 0.94, // share of grip left with a damaged front wing, to the end of the race
   reverseV: 5, // m/s backwards, from a standstill with the brake held
   reverseAccel: 7, // m/s² towards that
+  carLength: 5, // metres: two cars closer than this along the road, and
+  carWidth: 1.9, // closer than this across it, are touching
+  startGraceS: 4, // seconds after a car may leave the grid during which no other car can touch it
+  hitV: 12, // m/s: driving into the back of a car this much faster than it is a crash; slower is a touch
+  heavyHitV: 25, // m/s: and this much faster damages the front wing
+  touchLoss: 2, // m/s slower than the car ahead after touching the back of it
+  rubDrag: 12, // m/s² lost while leaning on a car alongside
+  shove: 2.5, // m/s sideways: how quickly a car that is run into from behind is moved out of the way
 })
 
 /** How strongly one unit of each attribute (1.00 → 2.00) moves the car. Tuned so a +6% car is about 7% faster. */
@@ -243,6 +251,58 @@ export function step(car, setup, input) {
     car.finishT = car.t - (moved > 0 ? ((car.dist - RACE_M) / moved) * DT : 0)
   }
   return car
+}
+
+/**
+ * Contact with one other car, decided for `car` alone and applied to it: call it after each step,
+ * for every other car on the track. Each driver's page decides for its own car; a car on autopilot
+ * holds its line and is never moved, so `other` ({ dist, lat, v, crashed }) is only read.
+ *
+ * Driving into the back of a slower car is the follower's doing: a touch costs speed (the car
+ * drops in behind, a little slower), and arriving `hitV` faster is a crash. Leaning on a car
+ * alongside pushes this car back off it and scrubs speed while it lasts. A car that is run into
+ * from behind loses nothing: it is moved aside, while there is road to move to. No car can be
+ * touched just after the start or just after it has been put back on the track, and a car that
+ * has crashed is not there to be hit.
+ *
+ * Returns 0 for no contact, 1 for a touch, 2 for a crash.
+ */
+export function contact(car, other) {
+  if (car.finished || car.crash > 0 || car.grace > 0 || car.t < car.hold + BASE.startGraceS || other.crashed) return 0
+  /* Cars a lap apart are side by side on the road all the same. */
+  let gap = (other.dist - car.dist) % LAP_M
+  if (gap > LAP_M / 2) gap -= LAP_M
+  else if (gap < -LAP_M / 2) gap += LAP_M
+  const side = car.lat - other.lat
+  const deep = BASE.carLength - Math.abs(gap)
+  const wide = BASE.carWidth - Math.abs(side)
+  if (deep <= 0 || wide <= 0) return 0
+  const away = side >= 0 ? 1 : -1
+  if (wide / BASE.carWidth < deep / BASE.carLength) {
+    /* Alongside (the cars overlap more along the road than across it): back off it, and pay for leaning on it. */
+    const leaning = -away * car.v * Math.sin(car.yaw) > 0.3
+    car.lat += away * wide
+    if (!leaning) return 0
+    car.yaw = 0
+    car.v = Math.max(0, car.v - BASE.rubDrag * DT)
+    return 1
+  }
+  if (gap > 0) {
+    const closing = car.v - other.v
+    if (closing <= 0) return 0
+    if (closing >= BASE.hitV) {
+      crash(car, closing >= BASE.heavyHitV)
+      return 2
+    }
+    car.v = Math.max(0, other.v - BASE.touchLoss)
+    car.dist -= deep
+    return 1
+  }
+  /* Run into from behind: out of its way, as far as the tarmac goes. */
+  if (other.v <= car.v) return 0
+  const room = ROAD_HALF_M - 0.8
+  car.lat = clamp(car.lat + away * Math.min(wide, BASE.shove * DT), Math.min(car.lat, -room), Math.max(car.lat, room))
+  return 1
 }
 
 /** What an autopilot asks of the car: one object, filled again every step, so a race makes no garbage. */

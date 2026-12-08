@@ -13,7 +13,7 @@ import { carFor } from "/js/car.js"
 import { miniBars } from "/js/carview.js"
 import { TRACK, pointAt, LAP_M, ROAD_HALF_M } from "/js/track.js"
 import { RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M, timeAt, lateralAt } from "/js/physics.js"
-import { runningOrder, timelineFor, LIGHTS, RACE_POINT_MULT } from "/js/raceday.js"
+import { runningOrder, timelineFor, LIGHTS, RACE_POINT_MULT, teamsOnly, computerCount, GRID_SIZE } from "/js/raceday.js"
 import { carIcon, carGroup, carMark } from "/js/f1car.js"
 import { phaseOf, phaseInfo, phaseRemainingMs, playOpen } from "/js/session.js"
 import { COTA_PATH_D, COTA_VIEWBOX, COTA_TURNS } from "/js/cota.js"
@@ -222,7 +222,7 @@ function updateGrid(rows) {
       return el("div", { class: `grid-chip${r.team.entered ? " entered" : ""}`, "data-team": r.team.id, style: `--c:${r.team.color}` },
         el("b", {}, carIcon({ color: r.team.color, mark: carMark(r.team), width: 44 }), `P${r.position} ${r.team.name}`), miniBars(carFor(r.team, state.settings.budget, state.settings.stations).values),
         el("span", {}, r.team.entered ? (seat ? "On the grid · driver ready" : "On the grid · no driver yet") : seat ? "Driver ready · not entered yet" : "Still at the tables"))
-    })),
+    }), el("div", { class: "grid-chip computer", id: "computerNote" }, el("b", {}, `+ ${computerCount(rows.length)} computer cars`), el("span", {}, `They fill the grid to ${Math.max(GRID_SIZE, rows.length + computerCount(rows.length))} and race on autopilot, behind the top three teams`))),
     el("div", { class: "drive-phone" },
       qrImage(`${mainHostOf(state) || location.origin}/drive.html`, "QR code: the driver's page"),
       el("p", { class: "drive-address", id: "driveAddress" }, "Drivers, one per team: scan this with a phone, or open ", el("b", {}, `${hostLabel(mainHostOf(state)) || location.host}/drive.html`), ", and tap your team. Or tap Drive on your team hub.")),
@@ -296,7 +296,7 @@ function startLive() {
   const labels = svgNode("g", { class: "car-labels" })
   const cars = new Map(race.grid.map((g) => {
     /* The car: a ring under it when a driver is at the wheel, smoke over it when it has crashed. */
-    const node = svgNode("g", { class: "car", "data-team": g.id })
+    const node = svgNode("g", { class: g.npc ? "car npc" : "car", "data-team": g.id })
     const ring = svgNode("circle", { r: 23, fill: "none", stroke: "#fff", "stroke-width": 2.5, class: "car-ring hidden" })
     const body = carGroup({ color: g.color, mark: carMark(g) })
     const smoke = svgNode("circle", { r: 17, fill: "rgba(200,200,200,0.65)", class: "car-smoke hidden" })
@@ -305,10 +305,11 @@ function startLive() {
     /* Its name, on a plate of its own that is kept clear of the other plates. */
     const text = shortLabel(g.name)
     const width = Math.round(text.length * 7.4 + 12)
-    const plate = svgNode("g", { class: "car-label", "data-team": g.id })
+    /* A computer car's plate is quieter than a team's. */
+    const plate = svgNode("g", { class: g.npc ? "car-label npc" : "car-label", "data-team": g.id })
     const lead = svgNode("line", { stroke: g.color, "stroke-width": 1.5 })
-    const back = svgNode("rect", { width, height: LABEL_H, rx: 4, fill: "rgba(8,10,14,0.88)", stroke: g.color, "stroke-width": 1.5 })
-    const name = svgNode("text", { x: width / 2, y: 12.5, fill: "#fff", "font-size": 12, "font-weight": 800, "text-anchor": "middle" })
+    const back = svgNode("rect", { width, height: LABEL_H, rx: 4, fill: g.npc ? "rgba(8,10,14,0.7)" : "rgba(8,10,14,0.88)", stroke: g.color, "stroke-width": g.npc ? 1 : 1.5 })
+    const name = svgNode("text", { x: width / 2, y: 12.5, fill: g.npc ? "#aab2c0" : "#fff", "font-size": 12, "font-weight": g.npc ? 600 : 800, "text-anchor": "middle" })
     name.textContent = text
     plate.append(lead, back, name)
     labels.append(plate)
@@ -321,7 +322,7 @@ function startLive() {
   app.replaceChildren(el("div", { class: "race-wrap", id: "liveRace" },
     el("div", { class: "panel track-panel", id: "trackPanel" }, lapLabel, lights, svg),
     el("div", { class: "panel" }, el("h3", { style: "margin-bottom:8px" }, "Timing"), tower,
-      el("p", { class: "small muted", style: "margin:10px 0 0" }, "White ring: a driver at the wheel. Each car's four bars are aero grip, power, consistency and pit wall, built at the four tables."))))
+      el("p", { class: "small muted", style: "margin:10px 0 0" }, "White ring: a driver at the wheel. Each car's four bars are aero grip, power, consistency and pit wall, built at the four tables. The grey cars are computer cars: they fill the grid."))))
   sub.dataset.phase = "race"
   sub.textContent = `The ${C.FINALE.race}: ${RACE_LAPS} laps, in the cars the teams built.`
   viewKey = ""
@@ -433,7 +434,7 @@ function liveFrame() {
       live.towerKey = key
       live.tower.replaceChildren(...order.map((c, i) => {
         const gap = c.f !== null ? raceTime(c.f) : i === 0 ? "Leader" : `+${((leader.d - c.d) / Math.max(25, leader.v || c.v)).toFixed(1)} s`
-        return el("div", { "data-team": c.id, "data-mode": c.m, class: c.x ? "crashed" : "" }, el("span", {}, i + 1), el("i", { style: `background:${c.g.color}` }), el("span", { class: "tname" }, el("b", {}, c.g.name), el("small", {}, c.x ? "CRASH: back on the track in a moment" : c.m === "d" ? "driver" : "autopilot")), miniBars(c.g.car), el("span", { class: "tlap" }, c.f !== null ? "🏁" : `L${c.lap}`), el("span", { class: "tgap" }, gap))
+        return el("div", { "data-team": c.id, "data-mode": c.g.npc ? "n" : c.m, class: `${c.x ? "crashed" : ""}${c.g.npc ? " npc" : ""}`.trim() }, el("span", {}, i + 1), el("i", { style: `background:${c.g.color}` }), el("span", { class: "tname" }, el("b", {}, c.g.name), el("small", {}, c.g.npc ? `computer car ${c.g.number}` : c.x ? "CRASH: back on the track in a moment" : c.m === "d" ? "driver" : "autopilot")), miniBars(c.g.car), el("span", { class: "tlap" }, c.f !== null ? "🏁" : `L${c.lap}`), el("span", { class: "tgap" }, gap))
       }))
     }
   } catch (err) {
@@ -453,28 +454,31 @@ function renderResults() {
   sub.dataset.phase = "finish"
   sub.textContent = `Chequered flag at the ${C.FINALE.race}. Readouts are next.`
   const classification = el("table", { class: "grid", id: "classification" },
-    el("thead", {}, el("tr", {}, ["Pos", "Team", "Time", "Gap", "Grid", "Car", "Found per lap", "Points"].map((h) => el("th", {}, h)))),
+    el("thead", {}, el("tr", {}, ["Pos", "Car", "Time", "Gap", "Grid", "Built", "Among the teams", "Computer cars beaten", "Found per lap", "Points"].map((h) => el("th", {}, h)))),
     el("tbody", {}, race.result.classification.map((r) => {
       const g = race.grid.find((x) => x.id === r.id)
-      return el("tr", { "data-team": r.id },
-        el("td", {}, el("b", {}, r.position)), el("td", {}, el("b", { style: `color:${g.color}` }, g.name), el("small", { class: "muted" }, r.driver ? " · driven" : " · autopilot")),
-        el("td", {}, raceTime(r.time)), el("td", {}, r.position === 1 ? "Winner" : r.gap === null ? `${r.laps} lap${r.laps === 1 ? "" : "s"}` : `+${r.gap.toFixed(2)} s`),
-        el("td", {}, `P${r.grid}`), el("td", {}, miniBars(g.car)), el("td", {}, `${g.seconds.toFixed(2)} s`), el("td", {}, el("b", {}, g.points + r.racePoints * RACE_POINT_MULT)))
+      /* Every car is in the classification; the places among the teams, the points and the podium are the teams' own. */
+      return el("tr", { "data-team": r.id, class: r.npc ? "npc" : "" },
+        el("td", {}, el("b", {}, r.position)), el("td", {}, el("b", { style: `color:${g.color}` }, g.name), el("small", { class: "muted" }, r.npc ? ` · computer car ${g.number}` : r.driver ? " · driven" : " · autopilot")),
+        el("td", {}, raceTime(r.time)), el("td", {}, r.position === 1 ? "First home" : r.gap === null ? `${r.laps} lap${r.laps === 1 ? "" : "s"}` : `+${r.gap.toFixed(2)} s`),
+        el("td", {}, `P${r.grid}`), el("td", {}, miniBars(g.car)),
+        el("td", {}, r.npc ? "–" : el("b", {}, `P${r.teamPosition}`)), el("td", {}, r.npc || !r.npcs ? "–" : `${r.beat} of ${r.npcs}`),
+        el("td", {}, r.npc ? "–" : `${g.seconds.toFixed(2)} s`), el("td", {}, r.npc ? "–" : el("b", {}, g.points + r.racePoints * RACE_POINT_MULT)))
     })))
   app.replaceChildren(el("div", { class: "race-report" }, podiumGraphic(race),
     el("div", { class: "panel" }, el("h2", { style: "margin-bottom:8px" }, `${C.FINALE.race} classification`), el("div", { class: "table-scroll" }, classification),
-      el("p", { class: "small muted" }, `Points: table points plus race points × ${RACE_POINT_MULT}.`))))
+      el("p", { class: "small muted", id: "classificationNote" }, `Every car is classified. The podium and the points are the teams': table points plus race points × ${RACE_POINT_MULT}, by the order the teams finished in among themselves. Computer cars score nothing.`))))
 }
 
 /* ------------------------------------------------------------ readouts, ending on What we learned */
 
 /** The views the projector cycles through: every team's readout in championship order, then What we learned. */
-const cycleIds = () => [...state.race.result.classification.map((c) => c.id), LEARNED]
+const cycleIds = () => [...teamsOnly(state.race.result.classification).map((c) => c.id), LEARNED]
 
 function readoutChooser(active) {
   const hold = (id) => { held = id; viewKey = ""; renderReadouts() }
   return el("div", { class: "readout-chooser", id: "readoutChooser" },
-    state.race.result.classification.map((c) => state.race.grid.find((g) => g.id === c.id)).map((g) => el("button", { class: `chooser-chip${g.id === active ? " on" : ""}`, "data-team": g.id, style: `--c:${g.color}`, onclick: () => hold(g.id) }, g.name)),
+    teamsOnly(state.race.result.classification).map((c) => state.race.grid.find((g) => g.id === c.id)).map((g) => el("button", { class: `chooser-chip${g.id === active ? " on" : ""}`, "data-team": g.id, style: `--c:${g.color}`, onclick: () => hold(g.id) }, g.name)),
     el("button", { class: `chooser-chip${active === LEARNED ? " on" : ""}`, id: "learnedChip", style: "--c:#22c55e", onclick: () => hold(LEARNED) }, "What we learned"),
     held ? button("Cycle", () => { held = null; cycleAt = Date.now(); viewKey = ""; renderReadouts() }, { small: true }) : el("span", { class: "muted small" }, `Cycling every ${CYCLE_MS / 1000} s · tap one to hold`))
 }

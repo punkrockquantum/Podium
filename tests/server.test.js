@@ -9,7 +9,7 @@ import { TEAM_COLORS, TEAM_NAME_MAX, RECENT_MAX, UPGRADES, STATIONS, tablePoints
 import { boardFor, teamSeconds, standings } from "../public/js/model.js"
 import { tableStory } from "../public/js/report.js"
 import { phaseOf } from "../public/js/session.js"
-import { timelineFor, START_LEAD_MS, FINISH_GRACE_S } from "../public/js/raceday.js"
+import { timelineFor, teamsOnly, computerCars, COMPUTER_CARS, START_LEAD_MS, FINISH_GRACE_S } from "../public/js/raceday.js"
 import { distanceAt } from "../public/js/physics.js"
 import { respond } from "../cloud/adapter.mjs"
 import { pick } from "./routes.js"
@@ -496,7 +496,8 @@ test("entering the race: a team with a finished table locks its car when it choo
   const started = await host("/api/host/race", {})
   assert.equal(started.status, 200)
   assert.deepEqual(started.json.teams.map((t) => t.entered?.by), ["team", "host", "host"], "at the start, any team that has not entered is entered with the car it has")
-  assert.deepEqual(started.json.race.grid.map((g) => g.id), [a.id, c.id, b.id], "the grid is the ladder (level teams in name order)")
+  assert.deepEqual(teamsOnly(started.json.race.grid).map((g) => g.id), [a.id, c.id, b.id], "the grid is the ladder (level teams in name order)")
+  assert.deepEqual(started.json.race.grid.map((g) => Boolean(g.npc)), [false, false, false, ...Array(9).fill(true)], "and nine computer cars fill it to twelve, behind the three teams")
   assert.equal((await enter(b.id)).status, 409)
   assert.match((await tap(c.id, "oem", { vendor: "tier1" })).json.error, /The race has started/)
   assert.equal((await upgradeAs("compute", a.id, UPGRADES.compute[1].id)).status, 409)
@@ -585,7 +586,13 @@ test("the race: started by the host, five lights, every car live from the clock,
   assert.deepEqual(Object.keys(race).sort(), ["format", "grid", "result", "startedBy", "startsAt"])
   assert.deepEqual([race.format, race.startedBy, race.result], [RACE_FORMAT, "host", null])
   assert.ok(race.startsAt >= before + START_LEAD_MS && race.startsAt <= Date.now() + START_LEAD_MS, "lights out is eight seconds after the host's start")
-  assert.deepEqual(race.grid.map((g) => [g.id, g.slot]), [[a.id, 1], [b.id, 2], [c.id, 3]], "the grid order is the ladder order: most seconds found starts on pole")
+  assert.deepEqual(teamsOnly(race.grid).map((g) => [g.id, g.slot]), [[a.id, 1], [b.id, 2], [c.id, 3]], "the grid order is the ladder order: most seconds found starts on pole")
+  /* Computer cars fill the grid to twelve: invented, numbered, on autopilot, and chosen by the start time alone. */
+  const computers = race.grid.filter((g) => g.npc)
+  assert.deepEqual([race.grid.length, computers.length], [12, 9])
+  assert.deepEqual(computers.map((g) => [g.id, g.slot]), computers.map((_, i) => [`n${i + 1}`, i + 4]))
+  assert.deepEqual(computers.map(({ slot, ...g }) => g), computerCars(9, race.startsAt), "the start time chooses them, and they are saved with the grid")
+  assert.ok(computers.every((g) => COMPUTER_CARS.some((c) => c.name === g.name && c.number === g.number && c.color === g.color)))
   assert.ok(race.grid[0].car.aero > 1.03 && race.grid[0].car.power > 1.03 && race.grid[0].car.pitwall === 1, "each car carries the attributes its tables built")
   assert.deepEqual([race.grid[2].car.consistency, race.grid[2].hold], [0.97, 1.5], "a breach costs the attribute and holds the car at the start")
   assert.equal(started.json.clock.status, "ended", "starting the race ends play")
@@ -602,7 +609,12 @@ test("the race: started by the host, five lights, every car live from the clock,
   /* The lights are on: every car on its slot. */
   const grid = (await call("/api/race/live")).json
   assert.deepEqual(Object.keys(grid).sort(), ["cars", "done", "now", "on", "startsAt"])
-  assert.deepEqual(grid.cars.map((x) => [x.id, x.d, x.v, x.f, x.m]), [[a.id, -8, 0, null, "d"], [b.id, -16, 0, null, "a"], [c.id, -24, 0, null, "a"]], "a seated driver's car is the driver's from the grid")
+  assert.deepEqual(grid.cars.slice(0, 3).map((x) => [x.id, x.d, x.v, x.f, x.m]), [[a.id, -8, 0, null, "d"], [b.id, -16, 0, null, "a"], [c.id, -24, 0, null, "a"]], "a seated driver's car is the driver's from the grid")
+  assert.deepEqual(grid.cars.slice(3).map((x) => [x.id, x.d, x.v, x.f, x.m]), computers.map((g) => [g.id, -8 * g.slot, 0, null, "a"]), "the computer cars are on their slots, on autopilot")
+  /* Nobody drives a computer car: it has no seat to take and no reports to make. */
+  assert.equal((await call("/api/teams/n1/seat", { action: "claim" })).status, 404)
+  assert.equal((await call("/api/race/report", { team: "n1", token: seatA, d: -32, v: 0 })).status, 404)
+  assert.equal((await call("/api/race/report", { team: "n1", d: -32, v: 0 })).status, 404)
   assert.equal((await call("/api/race/report", { team: a.id, token: seatA, d: 30, v: 20 })).status, 422, "no jump starts")
 
   /* Twenty seconds in: the autopilot cars are where the clock puts them; the driver's car is where the driver says, if that is possible. */
@@ -614,6 +626,8 @@ test("the race: started by the host, five lights, every car live from the clock,
   assert.ok(Math.abs(live.cars[1].d - distanceAt(lines[b.id], t)) < 3 && live.cars[1].m === "a" && live.cars[1].v > 5, "an undriven car runs on autopilot at the pace its attributes set")
   assert.ok(live.cars[2].d < live.cars[1].d, "the held, weaker car is behind")
   assert.ok(Math.abs(live.cars[0].d - distanceAt(lines[a.id], t)) < 3, "a seated car whose driver has said nothing yet is on autopilot too")
+  assert.equal(live.cars.length, 12)
+  for (const x of live.cars.slice(3)) assert.ok(Math.abs(x.d - distanceAt(lines[x.id], t)) < 3 && x.m === "a" && x.l === undefined, `${x.id} is where its own run puts it`)
   const report = (body, token = seatA) => call("/api/race/report", { team: a.id, token, ...body })
   assert.equal((await report({ d: 700, v: 60 }, "nope")).status, 403, "a report needs the seat's token")
   assert.equal((await call("/api/race/report", { team: b.id, token: seatA, d: 700, v: 60 })).status, 403, "and it is that car's seat only")
@@ -646,7 +660,7 @@ test("the race: started by the host, five lights, every car live from the clock,
   await new Promise((resolve) => setTimeout(resolve, 80))
   const recovered = await report({ d: good + 2, v: 0, l: 3.9, x: false })
   assert.deepEqual([recovered.status, recovered.json.cars[0].l, recovered.json.cars[0].x], [200, 3.9, undefined], "three seconds later it is back on the tarmac")
-  assert.ok(JSON.stringify(recovered.json).length < 400, "the live race stays small")
+  assert.ok(JSON.stringify(recovered.json).length < 800, "the live race stays small, with twelve cars in it")
   assert.equal((await stateNow()).version, savedVersion, "nothing about the live race touches the saved game or its version")
   assert.equal((await stateNow()).race.result, null)
 
@@ -668,13 +682,19 @@ test("the race: started by the host, five lights, every car live from the clock,
   const done = await stateNow()
   assert.equal(done.version, savedVersion + 1, "the classification is the one thing saved")
   assert.equal(phaseOf(done), "finish")
-  const rows = done.race.result.classification
+  const everyone = done.race.result.classification
+  assert.equal(everyone.length, 12, "every car is classified")
+  assert.deepEqual(everyone.map((r) => r.position), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+  assert.deepEqual(everyone.filter((r) => r.npc).map((r) => r.id).sort(), computers.map((g) => g.id).sort(), "computer cars are marked")
+  assert.ok(everyone.filter((r) => r.npc).every((r) => r.racePoints === 0 && r.driver === false && r.time === Math.round(lines[r.id].finishT * 1000) / 1000), "a computer car finishes exactly when its run says, and scores nothing")
+  const rows = teamsOnly(everyone)
   assert.equal(rows.length, 3)
-  assert.deepEqual(rows.map((r) => r.position), [1, 2, 3])
-  assert.equal(rows[0].id, a.id, "the best car wins on autopilot")
+  assert.deepEqual(rows.map((r) => r.teamPosition), [1, 2, 3], "the teams are ranked among themselves")
+  assert.equal(rows[0].id, a.id, "the best team car is the first team home on autopilot")
   assert.ok(rows.every((r) => r.time > 90 && r.time < 130 && r.laps === 3 && r.driver === false), "nobody was driving at the end: the autopilot finished every car")
   assert.ok(rows[2].id === c.id && rows[2].time > rows[1].time, "the breach car is last")
-  assert.deepEqual(rows.map((r) => r.racePoints), [25, 18, 15])
+  assert.deepEqual(rows.map((r) => r.racePoints), [25, 18, 15], "the race points are the teams', by their order among themselves")
+  for (const r of rows) assert.deepEqual([r.beat, r.npcs], [everyone.filter((x) => x.npc && x.position > r.position).length, 9], "each team is told how many computer cars it beat")
   assert.deepEqual(rows.slice(1).map((r) => r.time), rows.slice(1).map((r) => Math.round(lines[r.id].finishT * 1000) / 1000), "a car on autopilot all race finishes exactly when its run says: the same grid always gives the same result")
   assert.ok(rows[0].time < lines[a.id].finishT && rows[0].time > lines[a.id].finishT - 2, "the car a driver left finishes a little sooner: it was handed over ahead of its run")
   assert.ok(done.race.result.finishedAt > done.race.startsAt)
@@ -698,8 +718,10 @@ test("a driver who finishes: the finishing time stands, the others get a short t
     const token = (await post("/api/teams/t1/seat", { action: "claim" })).json.token
     await post("/api/teams/t3/seat", { action: "claim" })
     const started = (await post("/api/host/race", {}, PINS.host)).json
-    assert.deepEqual(started.race.grid.map((g) => g.id), ["t2", "t1", "t3"])
+    assert.deepEqual(started.race.grid.map((g) => g.id), ["t2", "t1", "t3", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"])
     const lines = Object.fromEntries(started.race.grid.map((g) => [g.id, timelineFor(g)]))
+    /* The eight seconds before lights out are more than enough for every car's run to be worked out, two a request. */
+    for (let i = 0; i < 6; i++) await get(game, "/api/race/live")
 
     /* A hundred and two seconds in, the driver of the standard car crosses the line: ahead of every autopilot, the better car's included. */
     fastForward(game, 102 + START_LEAD_MS / 1000)
@@ -710,11 +732,13 @@ test("a driver who finishes: the finishing time stands, the others get a short t
     const finish = await post("/api/race/report", { team: "t1", token, d: 4800, v: 50, ft: 101.75 })
     assert.equal(finish.status, 200)
     assert.deepEqual(finish.json.cars.find((x) => x.id === "t1"), { id: "t1", d: 4800, v: 0, f: 101.75, m: "d" })
+    const before = Object.fromEntries(finish.json.cars.filter((x) => x.id.startsWith("n")).map((x) => [x.id, x.d]))
     assert.equal(finish.json.done, false, "the first car is home: the others get a short time to finish their lap")
     assert.equal((await get(game, "/api/state")).json.race.result, null)
 
     /* The live snapshot is lost (a restart, or a cloud host putting the game to sleep): the race carries on from the saved grid and the clock. */
     const woken = createApp({ dataDir: other, env: ENV })
+    assert.deepEqual(woken.getState().race.grid, started.race.grid, "the computer cars are part of the saved grid")
     const live = (await get(woken, "/api/race/live")).json
     assert.equal(live.done, false)
     assert.ok(live.cars.every((x) => x.m === "a"), "with the reports gone, every car is where its autopilot run puts it")
@@ -722,17 +746,29 @@ test("a driver who finishes: the finishing time stands, the others get a short t
     assert.ok(Math.abs(robot.d - distanceAt(lines.t2, (live.now - live.startsAt) / 1000)) < 3, "which is exactly where it was before")
     assert.equal(live.cars.find((x) => x.id === "t3").d, -24, "each request does a bounded amount of work: two cars' runs at a time, the rest wait on their slot")
     assert.ok((await get(woken, "/api/race/live")).json.cars.find((x) => x.id === "t3").d > 3000, "the next request has the third")
+    /* The computer cars' runs are worked out again as they are needed, two a request, and put them exactly where they were. */
+    for (let i = 0; i < 4; i++) await get(woken, "/api/race/live")
+    const again = (await get(woken, "/api/race/live")).json
+    for (const x of again.cars.filter((c) => c.id.startsWith("n"))) {
+      assert.ok(Math.abs(x.d - distanceAt(lines[x.id], (again.now - again.startsAt) / 1000)) < 3, `${x.id} is where its run puts it after the restart`)
+      assert.ok(x.d >= before[x.id] - 3 && x.d < before[x.id] + 400, `${x.id} carried on from where it was`)
+    }
     fastForward(woken, 200)
     const result = (await get(woken, "/api/state")).json.race.result
-    assert.deepEqual(result.classification.map((r) => [r.id, r.time]), ["t2", "t1", "t3"].map((id) => [id, Math.round(lines[id].finishT * 1000) / 1000]), "and it still classifies: every car at its autopilot time")
+    const byRun = Object.keys(lines).sort((x, y) => lines[x].finishT - lines[y].finishT)
+    assert.deepEqual(result.classification.map((r) => [r.id, r.time]), byRun.map((id) => [id, Math.round(lines[id].finishT * 1000) / 1000]), "and it still classifies: every car, computer cars included, at its autopilot time")
+    assert.deepEqual(teamsOnly(result.classification).map((r) => r.id), ["t2", "t1", "t3"])
 
     /* The same race without the interruption: the driver's finish stands, and the race is over when the grace runs out. */
     fastForward(game, FINISH_GRACE_S + 1)
     const kept = (await get(game, "/api/state")).json.race.result
-    assert.deepEqual(kept.classification[0], { id: "t1", position: 1, grid: 2, time: 101.75, gap: 0, laps: 3, dist: 4800, driver: true, racePoints: 25 })
-    assert.deepEqual(kept.classification.map((r) => r.id), ["t1", "t2", "t3"], "the driver beat the better car's autopilot")
-    assert.equal(kept.classification[1].time, Math.round(lines.t2.finishT * 1000) / 1000)
-    assert.equal(kept.classification[2].driver, false, "a seated driver who never reported was driven by the autopilot")
+    const teams = teamsOnly(kept.classification)
+    const ahead = Object.keys(lines).filter((id) => id.startsWith("n") && lines[id].finishT < 101.75).length
+    assert.deepEqual(teams[0], { id: "t1", position: 1 + ahead, grid: 2, time: 101.75, gap: teams[0].gap, laps: 3, dist: 4800, driver: true, teamPosition: 1, racePoints: 25, beat: 9 - ahead, npcs: 9 })
+    assert.deepEqual(teams.map((r) => r.id), ["t1", "t2", "t3"], "the driver beat the better car's autopilot")
+    assert.equal(teams[1].time, Math.round(lines.t2.finishT * 1000) / 1000)
+    assert.equal(teams[2].driver, false, "a seated driver who never reported was driven by the autopilot")
+    assert.equal(kept.classification.length, 12)
     assert.ok(kept.finishedAt - (await get(game, "/api/state")).json.race.startsAt <= (101.75 + FINISH_GRACE_S) * 1000 + 5, "classified when the grace ran out, or when the last car finished")
   } finally {
     await rm(other, { recursive: true, force: true })
@@ -752,7 +788,8 @@ test("the projector starts the race with the race password, during a running tim
   assert.equal(race.status, 200)
   assert.equal(race.json.race.startedBy, "race screen")
   assert.equal(race.json.clock.status, "ended")
-  assert.deepEqual(race.json.race.grid.map((g) => [g.id, g.slot, g.hold]), [["t1", 1, 0]], "a team with nothing finished races the standard car")
+  assert.deepEqual(teamsOnly(race.json.race.grid).map((g) => [g.id, g.slot, g.hold]), [["t1", 1, 0]], "a team with nothing finished races the standard car")
+  assert.deepEqual([race.json.race.grid.length, race.json.race.grid.filter((g) => g.npc).length], [12, 11], "one team races eleven computer cars")
   assert.deepEqual(race.json.race.grid[0].car, { aero: 1, power: 1, consistency: 1, pitwall: 1 })
   await host("/api/host/unrace", {})
 })
@@ -961,7 +998,8 @@ test("a save written before the simplification loads cleanly: teams and choices 
     const again = createApp({ dataDir: other, env: ENV })
     assert.deepEqual(again.getState(), JSON.parse(JSON.stringify(loaded.getState())))
     assert.equal(again.getState().race.format, RACE_FORMAT)
-    assert.deepEqual(again.getState().race.grid.map((g) => g.id), ["t1", "t2", "t3"], "the grid and the start are saved, so a race in progress survives a restart")
+    assert.deepEqual(teamsOnly(again.getState().race.grid).map((g) => g.id), ["t1", "t2", "t3"], "the grid and the start are saved, so a race in progress survives a restart")
+    assert.equal(again.getState().race.grid.filter((g) => g.npc).length, 9, "with its computer cars")
     assert.ok(again.getState().seats.t1.hash, "and so is who holds each seat")
   } finally {
     loaded.close()
@@ -1023,8 +1061,14 @@ test("saved clocks, races and tickers: old phases become open play, a timer carr
   }
 
   /* A race in today's format: a race still running keeps its grid and start; a finished one keeps its classification and the readout. */
-  const grid = [{ id: "t1", name: "Scuderia Silicon", color: "#e10600", slot: 1, seconds: 0.3, points: 25, done: 1, car: { aero: 1, power: 1, consistency: 1, pitwall: 1.04 }, hold: 0 }, { id: "t2", name: "Photon Racing", color: "#00a3ff", slot: 2, seconds: 0, points: 0, done: 0, car: { aero: 1, power: 1, consistency: 1, pitwall: 1 }, hold: 0 }]
-  const result = { finishedAt: 120_000, classification: [{ id: "t1", position: 1, grid: 1, time: 101.2, gap: 0, laps: 3, dist: 4800, driver: true, racePoints: 25 }, { id: "t2", position: 2, grid: 2, time: 109.4, gap: 8.2, laps: 3, dist: 4800, driver: false, racePoints: 18 }] }
+  const teamGrid = [{ id: "t1", name: "Scuderia Silicon", color: "#e10600", slot: 1, seconds: 0.3, points: 25, done: 1, car: { aero: 1, power: 1, consistency: 1, pitwall: 1.04 }, hold: 0 }, { id: "t2", name: "Photon Racing", color: "#00a3ff", slot: 2, seconds: 0, points: 0, done: 0, car: { aero: 1, power: 1, consistency: 1, pitwall: 1 }, hold: 0 }]
+  const grid = [...teamGrid, ...computerCars(2, 5000).map((g, i) => ({ ...g, slot: 3 + i }))]
+  const teamResult = { finishedAt: 120_000, classification: [{ id: "t1", position: 1, grid: 1, time: 101.2, gap: 0, laps: 3, dist: 4800, driver: true, racePoints: 25 }, { id: "t2", position: 2, grid: 2, time: 109.4, gap: 8.2, laps: 3, dist: 4800, driver: false, racePoints: 18 }] }
+  const result = { finishedAt: 120_000, classification: [
+    { id: "t1", position: 1, grid: 1, time: 101.2, gap: 0, laps: 3, dist: 4800, driver: true, teamPosition: 1, racePoints: 25, beat: 2, npcs: 2 },
+    { id: "n1", position: 2, grid: 3, time: 103.9, gap: 2.7, laps: 3, dist: 4800, driver: false, npc: true, racePoints: 0 },
+    { id: "t2", position: 3, grid: 2, time: 109.4, gap: 8.2, laps: 3, dist: 4800, driver: false, teamPosition: 2, racePoints: 18, beat: 1, npcs: 2 },
+    { id: "n2", position: 4, grid: 4, time: 110.1, gap: 8.9, laps: 3, dist: 4800, driver: false, npc: true, racePoints: 0 }] }
   const ended = { ...lobbyClock, status: "ended", remainingMs: 0, endedAt: 4000, endedBy: "host" }
   const seats = { t1: { hash: "a".repeat(64), at: 4500, token: "never saved" }, t9: { hash: "b".repeat(64), at: 1 }, t2: { hash: "short", at: 1 } }
   const entered = (saved) => { const loaded = load(saved); return loaded }
@@ -1039,9 +1083,31 @@ test("saved clocks, races and tickers: old phases become open play, a timer carr
   assert.equal(phaseOf(raced), "readout")
   assert.equal(raced.clock.endedAt, 4000)
 
-  /* A race from an older version cannot be shown: it is cleared as "Clear the race" would, so play reopens untimed. */
+  /* A race saved before there were computer cars (format 3) is brought up to today's: a running one carries on with the grid it started with, a finished one keeps its result, every row a team's. */
+  assert.equal(RACE_FORMAT, 4)
+  const before = load({ clock: ended, race: { format: 3, startedBy: "host", startsAt: 5000, grid: teamGrid, result: null }, seats })
+  assert.deepEqual(before.race, { format: RACE_FORMAT, startedBy: "host", startsAt: 5000, grid: teamGrid, result: null }, "a race under way when the laptop was updated carries on, teams only")
+  assert.equal(phaseOf(before), "race")
+  const old3 = load({ clock: ended, race: { format: 3, startedBy: "host", startsAt: 5000, grid: teamGrid, result: teamResult }, readout: { startedAt: 6000 } })
+  assert.equal(old3.race.format, RACE_FORMAT)
+  assert.deepEqual(old3.race.grid, teamGrid)
+  assert.deepEqual(old3.race.result.classification, teamResult.classification.map((row) => ({ ...row, teamPosition: row.position, beat: 0, npcs: 0 })), "an older result is the teams' own order, with no computer cars to beat")
+  assert.equal(old3.race.result.finishedAt, 120_000)
+  assert.equal(phaseOf(old3), "readout")
+
+  /* A race from an older version still, or one that is not a race, cannot be shown: it is cleared as "Clear the race" would, so play reopens untimed. */
   const oldResult = { results: [{ id: "t1", position: 1 }], standings: [{ id: "t1" }], events: [] }
-  for (const old of [{ seed: "56 laps", ranAt: 5000, result: oldResult }, { format: 2, seed: "seconds found", ranAt: 5000, result: oldResult }, { format: RACE_FORMAT, startsAt: 5000, grid: [] }, { format: RACE_FORMAT, startsAt: 5000, grid: [{ id: "gone", slot: 1, car: {}, hold: 0 }] }]) {
+  const [computer] = computerCars(1, 5000).map((g) => ({ ...g, slot: 3 }))
+  const withCar = (car) => ({ format: RACE_FORMAT, startsAt: 5000, grid: [...teamGrid, car] })
+  const hostile = [
+    withCar({ ...computer, id: "t9" }), withCar({ ...computer, id: "n1<script>" }), withCar({ ...computer, id: "n100" }), withCar({ ...computer, color: "red;background:url(x)" }), withCar({ ...computer, name: "x".repeat(41) }),
+    withCar({ ...computer, name: 7 }), withCar({ ...computer, number: "7" }), withCar({ ...computer, share: "wide" }), withCar({ ...computer, bias: null }), withCar({ ...computer, car: "fast" }), withCar({ ...computer, slot: "3" }), withCar({ ...computer, npc: "yes", id: "zz" }),
+    { format: 3, startsAt: 5000, grid: [...teamGrid, computer] },
+    { format: RACE_FORMAT, startsAt: 5000, grid: [...teamGrid, computer, { ...computer }] },
+    { format: RACE_FORMAT, startsAt: 5000, grid: [computer] },
+    { format: RACE_FORMAT, startsAt: 5000, grid: [...teamGrid, ...Array.from({ length: 30 }, (_, i) => ({ ...computer, id: `n${i + 1}`, slot: 3 + i }))] },
+  ]
+  for (const old of [{ seed: "56 laps", ranAt: 5000, result: oldResult }, { format: 2, seed: "seconds found", ranAt: 5000, result: oldResult }, { format: 5, startsAt: 5000, grid: teamGrid }, { format: RACE_FORMAT, startsAt: 5000, grid: [] }, { format: RACE_FORMAT, startsAt: 5000, grid: [{ id: "gone", slot: 1, car: {}, hold: 0 }] }, ...hostile]) {
     const stale = load({ clock: ended, race: old, readout: { startedAt: 6000 } })
     assert.equal(stale.race, null, `a saved race like ${JSON.stringify(old).slice(0, 40)}… is cleared`)
     assert.equal(stale.readout, null)

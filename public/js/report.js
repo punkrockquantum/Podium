@@ -7,15 +7,19 @@
 import * as C from "./catalog.js"
 import { boardFor, tableResult, betterSetup } from "./model.js"
 import { carFor, carLine } from "./car.js"
-import { RACE_POINT_MULT } from "./raceday.js"
+import { RACE_POINT_MULT, teamsOnly, beatLine } from "./raceday.js"
 
 const stationOf = (id) => C.byId(C.STATIONS, id)
 
-/** The first three of the race, in podium order: 2nd (left), 1st (centre), 3rd (right). `race` is the saved race: its grid and its result. */
+/**
+ * The first three teams of the race, in podium order: 2nd (left), 1st (centre), 3rd (right). The
+ * podium is the teams': a computer car that finished ahead of them is not on it. `race` is the
+ * saved race: its grid and its result.
+ */
 export function podium(race) {
-  const top = (race?.result?.classification || []).slice(0, 3).map((row) => {
+  const top = teamsOnly(race?.result?.classification).slice(0, 3).map((row, i) => {
     const g = race.grid.find((x) => x.id === row.id)
-    return { id: row.id, name: g.name, color: g.color, place: row.position, time: row.time, grid: row.grid, driver: row.driver }
+    return { id: row.id, name: g.name, color: g.color, place: row.teamPosition ?? i + 1, time: row.time, grid: row.grid, driver: row.driver, beat: beatLine(row) }
   })
   return [top[1], top[0], top[2]].filter(Boolean)
 }
@@ -73,11 +77,12 @@ export function positivesFor(team, row, race, stationIds = C.STATIONS.map((s) =>
   const upgraded = tables.filter((t) => t.upgrade)
   if (out.length < 3 && upgraded.length) out.push(`${stationOf(upgraded[0].station).name}: you made your case and your SA added ${C.upgradeLabel(upgraded[0].upgrade)}.`)
   if (out.length < 3 && row && row.position < row.grid) out.push(`Gained ${row.grid - row.position} place${row.grid - row.position === 1 ? "" : "s"} from the grid${row.driver ? " with a driver at the wheel" : ""}.`)
-  if (out.length < 3 && row?.position === 1) out.push("Won the race.")
+  if (out.length < 3 && row?.teamPosition === 1) out.push(row.position === 1 ? "Won the race." : "First of the teams home: the top step of the podium.")
+  if (out.length < 3 && row?.npcs && row.beat === row.npcs) out.push(`Beat every one of the ${row.npcs} computer cars.`)
   const done = tables.filter((t) => t.finished).length
   if (out.length < 2 && done) out.push(`${done} of ${stationIds.length} tables finished.`)
   if (out.length < 2 && row?.driver) out.push("One of you took the wheel instead of leaving it to the autopilot.")
-  if (out.length < 2 && row) out.push(`Finished the race in P${row.position} of ${race.result.classification.length}.`)
+  if (out.length < 2 && row) out.push(`Finished the race in P${row.teamPosition} of ${teamsOnly(race.result.classification).length} teams${row.npcs ? ` and ${beatLine(row).toLowerCase()}` : ""}.`)
   if (out.length < 2) out.push("You took part in every phase of the session.")
   return out.slice(0, 3)
 }
@@ -100,11 +105,14 @@ export function readoutFor(team, race, stationIds = C.STATIONS.map((s) => s.id),
   const seconds = g ? g.seconds : Math.round(boards.reduce((sum, b) => sum + b.seconds, 0) * 100) / 100
   const tablePoints = g?.points || 0
   const racePoints = row?.racePoints || 0
-  const said = row ? `finished P${row.position} of ${rows.length}${row.position === 1 ? ", a win" : ""}${row.driver ? "" : " on autopilot"}` : "did not race"
+  const teams = teamsOnly(rows).length
+  const beat = beatLine(row)
+  const said = row ? `finished P${row.teamPosition} of ${teams} team${teams === 1 ? "" : "s"}${row.teamPosition === 1 && teams > 1 ? ", a win" : ""}${row.driver ? "" : " on autopilot"}${beat ? `, and ${beat.toLowerCase()}` : ""}` : "did not race"
   return {
     team: { id: team.id, name: team.name, color: team.color },
     summary: `You found ${seconds.toFixed(2)} s per lap and started P${row?.grid ?? "–"}; you ${said}.`,
-    result: { seconds, position: row?.position ?? null, of: rows.length, grid: row?.grid ?? null, time: row?.time ?? null, driver: Boolean(row?.driver), points: tablePoints + racePoints * RACE_POINT_MULT, racePoints, tablePoints, finished: boards.filter((b) => b.finished).length },
+    /* `position` of `of` is among the teams; `overall` of `cars` counts the computer cars too. */
+    result: { seconds, position: row?.teamPosition ?? null, of: teams, overall: row?.position ?? null, cars: rows.length, beat: row?.beat ?? 0, npcs: row?.npcs ?? 0, beatLine: beat, grid: row?.grid ?? null, time: row?.time ?? null, driver: Boolean(row?.driver), points: tablePoints + racePoints * RACE_POINT_MULT, racePoints, tablePoints, finished: boards.filter((b) => b.finished).length },
     car: carFor(team, budget, stationIds),
     carLine: carLine(team.id, race.grid),
     boards,

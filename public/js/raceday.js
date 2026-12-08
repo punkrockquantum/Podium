@@ -6,10 +6,14 @@
  * The grid and the start are all that is saved. Every car has an autopilot run that follows from
  * its grid entry alone (physics.js is deterministic), so a car nobody drives, a car whose driver
  * drops out, and a server that forgot its live snapshot mid-race all still give one classification.
+ *
+ * The teams do not race alone: computer cars fill the grid. They are grid entries like any other
+ * (marked `npc`), always on autopilot, and they are in the running order and the classification;
+ * the podium, the points and the readouts are the teams' own.
  */
 import { standings } from "./model.js"
 import { carFor } from "./car.js"
-import { carSetup, simulate, distanceAt, timeAt, topSpeed, RACE_M, RACE_LAPS, GRID_GAP_M, MAX_RACE_S } from "./physics.js"
+import { BASE, carSetup, simulate, distanceAt, timeAt, topSpeed, RACE_M, RACE_LAPS, GRID_GAP_M, MAX_RACE_S } from "./physics.js"
 import { LAP_M, WALL_M } from "./track.js"
 
 /** From the host's "Start race" to lights out: a moment to get ready, then five red lights a second apart. */
@@ -26,22 +30,95 @@ export const CEILING_M = 25
 export const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 export const RACE_POINT_MULT = 4
 
+/** Computer cars fill the grid to this many cars, and there are never fewer than COMPUTER_MIN of them. */
+export const GRID_SIZE = 12
+export const COMPUTER_MIN = 2
+/** This many of the best teams start ahead of every computer car; behind them the grid is mixed. */
+export const FRONT_TEAMS = 3
 /**
- * The grid, in ladder order: most seconds found starts on pole. Each entry carries the car as it
- * stood when the race started (the four attribute multipliers and the start hold), so the race
- * never depends on anything that could change afterwards.
+ * The computer cars: invented teams, a number each, a muted livery, and how each likes to drive
+ * (`share` of the racing line, `bias` metres to one side of it). No real team is meant by any of them.
  */
-export function buildGrid(state) {
-  const ids = state.settings.stations
-  const budget = state.settings.budget
-  return standings(state).map((row, i) => {
-    const car = carFor(row.team, budget, ids)
-    return { id: row.team.id, name: row.team.name, color: row.team.color, slot: i + 1, seconds: row.seconds, points: row.points, done: row.done, car: car.values, hold: car.hold }
+export const COMPUTER_CARS = Object.freeze([
+  { name: "Biscuit Tin GP", number: 52, color: "#8b95a7", share: 0.66, bias: 0.3 },
+  { name: "Turnip Racing", number: 57, color: "#a2917f", share: 0.61, bias: -0.4 },
+  { name: "Lawnmower GP", number: 61, color: "#7f9a8b", share: 0.72, bias: 0.2 },
+  { name: "Soggy Bottom", number: 64, color: "#9887a6", share: 0.6, bias: 0.5 },
+  { name: "Plan B Racing", number: 68, color: "#8f9c7c", share: 0.7, bias: -0.3 },
+  { name: "Spare Parts", number: 73, color: "#a78d8d", share: 0.63, bias: -0.5 },
+  { name: "Wobbly Wheel", number: 76, color: "#7d93a8", share: 0.58, bias: 0.4 },
+  { name: "Gravel Hunters", number: 79, color: "#a89c84", share: 0.7, bias: 0 },
+  { name: "Late Brakers", number: 82, color: "#88a09c", share: 0.68, bias: -0.2 },
+  { name: "Bold Strategy", number: 86, color: "#a08a9b", share: 0.62, bias: 0.1 },
+  { name: "Pit Lane Pigeons", number: 91, color: "#9aa0a8", share: 0.71, bias: 0.4 },
+  { name: "Teapot Racing", number: 95, color: "#93907d", share: 0.59, bias: -0.1 },
+])
+/** Their pace, as all four attributes at once: from a little slower than the standard car to about the reference build (four tables in the zone, no upgrades), which still beats them all. */
+export const COMPUTER_PACE = Object.freeze([0.994, 1.037])
+
+/** How many computer cars a grid of `teams` teams gets. */
+export const computerCount = (teams) => Math.max(COMPUTER_MIN, GRID_SIZE - teams)
+
+/** A small seeded generator (mulberry32): the same seed always gives the same numbers. */
+function seeded(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/**
+ * The computer cars for one race, fastest first: which of them turn up, and how quick each is,
+ * follow from `seed` (the race's start time) alone. Their pace is spread evenly over COMPUTER_PACE.
+ */
+export function computerCars(count, seed = 0) {
+  const random = seeded(Math.floor(seed) % 4294967296)
+  random()
+  const pool = COMPUTER_CARS.map((c) => c)
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[pool[i], pool[j]] = [pool[j], pool[i]]
+  }
+  const [slow, fast] = COMPUTER_PACE
+  return pool.slice(0, Math.min(count, pool.length)).map((c, i, all) => {
+    const pace = Math.round((fast - ((fast - slow) * i) / Math.max(1, all.length - 1)) * 1000) / 1000
+    return { id: `n${i + 1}`, npc: true, name: c.name, number: c.number, color: c.color, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, share: c.share, bias: c.bias }
   })
 }
 
+/**
+ * The grid. The teams are in ladder order (most seconds found starts on pole) and the best
+ * FRONT_TEAMS of them start at the front; behind them the other teams and the computer cars are
+ * mixed, each kind in its own order. Each entry carries the car as it stood when the race started
+ * (the four attribute multipliers and the start hold; a computer car's line too), so the race never
+ * depends on anything that could change afterwards. `seed` chooses the computer cars.
+ */
+export function buildGrid(state, seed = 0) {
+  const ids = state.settings.stations
+  const budget = state.settings.budget
+  const teams = standings(state).map((row) => {
+    const car = carFor(row.team, budget, ids)
+    return { id: row.team.id, name: row.team.name, color: row.team.color, seconds: row.seconds, points: row.points, done: row.done, car: car.values, hold: car.hold }
+  })
+  const computers = computerCars(computerCount(teams.length), seed)
+  const front = teams.slice(0, FRONT_TEAMS)
+  const rest = teams.slice(FRONT_TEAMS)
+  /* Behind the front, the other teams are spread evenly through the computer cars. */
+  const places = rest.length + computers.length
+  const teamAt = new Set(rest.map((_, j) => Math.floor(((j + 0.5) * places) / rest.length)))
+  const mixed = Array.from({ length: places }, (_, i) => (teamAt.has(i) ? rest.shift() : computers.shift()))
+  return [...front, ...mixed].map((g, i) => ({ ...g, slot: i + 1 }))
+}
+
 /** A grid entry's autopilot run: where it is every quarter second from lights out, and when it finishes. */
-export const timelineFor = (g) => simulate(carSetup(g.car), { slot: g.slot, hold: g.hold })
+export const timelineFor = (g) => simulate(carSetup(g.car, { share: Number.isFinite(g.share) ? g.share : BASE.share, bias: Number.isFinite(g.bias) ? g.bias : 0 }), { slot: g.slot, hold: g.hold })
+
+/** The teams' own entries on a grid (or rows of a classification): everything but the computer cars. */
+export const teamsOnly = (list) => (list || []).filter((x) => !x.npc)
 
 const gridDist = (g) => -g.slot * GRID_GAP_M
 
@@ -107,24 +184,37 @@ export function raceOver(cars, t) {
 
 /**
  * The classification from every car's state at the end: finishers by time, then the rest by
- * distance covered. Grid order settles a tie.
+ * distance covered. Grid order settles a tie. Every car is in it, computer cars marked `npc`.
+ * The teams are ranked among themselves (`teamPosition`), and that is what the podium and the race
+ * points go by; each team's row also says how many of the computer cars it beat (`beat` of `npcs`).
  */
 export function classify(grid, cars) {
-  const slot = Object.fromEntries(grid.map((g) => [g.id, g.slot]))
-  const order = [...cars].sort((a, b) => (a.f === null) - (b.f === null) || (a.f ?? 0) - (b.f ?? 0) || b.d - a.d || slot[a.id] - slot[b.id])
+  const entry = Object.fromEntries(grid.map((g) => [g.id, g]))
+  const order = [...cars].sort((a, b) => (a.f === null) - (b.f === null) || (a.f ?? 0) - (b.f ?? 0) || b.d - a.d || entry[a.id].slot - entry[b.id].slot)
   const winner = order[0]
-  return order.map((c, i) => ({
-    id: c.id,
-    position: i + 1,
-    grid: slot[c.id],
-    time: c.f === null ? null : Math.round(c.f * 1000) / 1000,
-    gap: c.f === null || winner.f === null ? null : Math.round((c.f - winner.f) * 1000) / 1000,
-    laps: c.f === null ? Math.max(0, Math.floor(c.d / LAP_M)) : RACE_LAPS,
-    dist: Math.round(Math.max(0, c.d)),
-    driver: c.m === "d",
-    racePoints: POINTS[i] || 0,
-  }))
+  const npcs = order.filter((c) => entry[c.id].npc).length
+  let teams = 0
+  let passed = 0
+  return order.map((c, i) => {
+    const npc = Boolean(entry[c.id].npc)
+    if (npc) passed += 1
+    else teams += 1
+    return {
+      id: c.id,
+      position: i + 1,
+      grid: entry[c.id].slot,
+      time: c.f === null ? null : Math.round(c.f * 1000) / 1000,
+      gap: c.f === null || winner.f === null ? null : Math.round((c.f - winner.f) * 1000) / 1000,
+      laps: c.f === null ? Math.max(0, Math.floor(c.d / LAP_M)) : RACE_LAPS,
+      dist: Math.round(Math.max(0, c.d)),
+      driver: c.m === "d",
+      ...(npc ? { npc: true, racePoints: 0 } : { teamPosition: teams, racePoints: POINTS[teams - 1] || 0, beat: npcs - passed, npcs }),
+    }
+  })
 }
+
+/** "Beat 7 of 9 computer cars", or "" for a race that had none. */
+export const beatLine = (row) => (row?.npcs ? `Beat ${row.beat} of ${row.npcs} computer car${row.npcs === 1 ? "" : "s"}` : "")
 
 /** The running order from a snapshot's cars (finishers first, by time; then by distance), with each car's lap. */
 export function runningOrder(cars) {
