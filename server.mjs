@@ -995,6 +995,14 @@ if (isDirectRun()) {
     process.exit(1)
   }
   const bind = bindAddress()
+  /* Open the game in the default browser. The launchers ask for it (PODIUM_OPEN=1): the server knows the moment it is ready. */
+  const openBrowser = (url) => {
+    if (process.env.PODIUM_NO_OPEN) return
+    const [command, args, options] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url], { windowsHide: true }] : [process.platform === "darwin" ? "open" : "xdg-open", [url], { detached: true }]
+    try {
+      spawn(command, args, { stdio: "ignore", ...options }).on("error", () => {}).unref()
+    } catch {}
+  }
   const app = createApp({ dataDir: process.env.DATA_DIR || join(ROOT, "data") })
   const server = createServer(app.handle)
   server.on("error", async (err) => {
@@ -1006,15 +1014,15 @@ if (isDirectRun()) {
         .catch(() => false)
       if (running) {
         console.log(`[podium] Podium is already running at ${url} (the background service or another window). Opening it.`)
-        if (process.platform === "darwin" && !process.env.PODIUM_NO_OPEN) spawn("open", [url], { stdio: "ignore", detached: true }).unref()
+        if (process.platform === "darwin" || process.env.PODIUM_OPEN) openBrowser(url)
         process.exit(0)
       }
-      console.error(`[podium] Port ${port} is used by another program. See it with: lsof -nP -iTCP:${port} -sTCP:LISTEN`)
-      console.error(`[podium] Stop that program, or pick another port: PORT=8181 npm start`)
+      console.error(`[podium] Port ${port} is used by another program.${process.platform === "win32" ? "" : ` See it with: lsof -nP -iTCP:${port} -sTCP:LISTEN`}`)
+      console.error(`[podium] Stop that program (or restart this computer), or pick another port: PORT=8181 npm start`)
     } else if (err.code === "EACCES") {
-      console.error(`[podium] This Mac will not allow port ${port}. Use a port above 1024: PORT=8080 npm start`)
+      console.error(`[podium] This computer will not allow port ${port}. Use a port above 1024: PORT=8080 npm start`)
     } else if (lan) {
-      console.error(`[podium] Could not open a LAN address (${err.code || err.message}). Stay on this Mac instead: npm start`)
+      console.error(`[podium] Could not open a LAN address (${err.code || err.message}). Stay on this computer instead: npm start`)
     } else {
       console.error(`[podium] Could not start: ${err.message}`)
     }
@@ -1030,7 +1038,7 @@ if (isDirectRun()) {
   }
   server.listen(port, bind, () => {
     const base = `http://localhost:${port}`
-    console.log(`[podium] ${new Date().toISOString()} Podium 2027 is running on this Mac (pid ${process.pid}).`)
+    console.log(`[podium] ${new Date().toISOString()} Podium 2027 is running on this computer (pid ${process.pid}).`)
     console.log(`[podium] Landing     ${base}/`)
     console.log(`[podium] Host console ${base}/host.html`)
     console.log(`[podium] Projector    ${base}/race.html`)
@@ -1038,8 +1046,8 @@ if (isDirectRun()) {
     if (lan) {
       const ips = lanAddresses(networkInterfaces)
       if (!ips.length) {
-        console.error(`[podium] No LAN address found (Wi-Fi off, VPN, or this Mac blocked the interface list). iPads cannot join.`)
-        console.error(`[podium] On this Mac, use the localhost links above. For the room, join Wi-Fi and run npm run start:lan again.`)
+        console.error(`[podium] No LAN address found (Wi-Fi off, VPN, or this computer blocked the interface list). iPads cannot join.`)
+        console.error(`[podium] On this computer, use the localhost links above. For the room, join Wi-Fi and run npm run start:lan again.`)
       } else {
         for (const ip of ips) console.log(`[podium] iPads        http://${ip}:${port}/`)
       }
@@ -1049,5 +1057,7 @@ if (isDirectRun()) {
     if (hostFromEnv()) console.log(`[podium] Listening on ${bind}:${port} (HOST from the environment: a cloud host or container).`)
     console.log(`[podium] Failed PINs are counted per visitor address: ${proxySummary()}.`)
     console.log(`[podium] PINs in use: ${pinSummary()}. Values are never printed (the default is the event PIN in the README).`)
+    console.log(`[podium] Not linked to a main host: results stay on this computer.`)
+    if (process.env.PODIUM_OPEN) openBrowser(`${base}/`)
   })
 }

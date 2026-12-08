@@ -1,0 +1,5 @@
+# The launchers must reach a downloaded copy byte for byte: Windows needs CRLF in a batch file,
+# and a shell script must never get it.
+start.bat -text
+start.command text eol=lf
+*.sh text eol=lf

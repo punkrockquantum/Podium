@@ -1,5 +1,48 @@
 # Podium 2027
 
+## Run it on the day
+
+Three steps, about five minutes, on a Mac or a Windows laptop. No account and no setup.
+
+1. **Download** the game: **[Podium ZIP](https://github.com/punkrockquantum/Podium/archive/refs/heads/main.zip)**.
+   Unzip it (Mac: double-click the ZIP. Windows: right-click the ZIP → **Extract All**). You get a
+   folder called `Podium-main`.
+2. **Install** Node.js: open **[nodejs.org](https://nodejs.org)**, download the **LTS** installer, run
+   it and accept the default options. That is the only thing to install (there is no `npm install`).
+3. **Run** it: in the `Podium-main` folder, double-click **`start.command`** on a Mac or
+   **`start.bat`** on Windows. A window opens, then the game opens in your browser by itself.
+
+**The first time, the computer may refuse**, because the file came from the internet:
+
+- **Mac:** right-click `start.command` → **Open** → **Open**. If there is no Open button: Apple menu →
+  **System Settings** → **Privacy & Security** → **Open Anyway**. If that fails too: open the
+  **Terminal** app, type `sh ` (with the space), drag `start.command` into the Terminal window and
+  press Return.
+- **Windows:** in the blue "Windows protected your PC" box, click **More info** → **Run anyway**.
+
+**During the event**
+
+- **The window** that opened is the game: leave it open. It says `Not linked to a main host: results
+  stay on this computer`, which is right for a game played on one computer.
+- **Teams** play in the browser page that opened (`http://localhost:8080/`): tap your table, add your
+  team, make your three choices.
+- **The host** opens **Host controls**, and the big screen shows **Projector**: both are links at the
+  bottom of that first page. Host controls asks for [the host PIN](#the-host-pin).
+- **To stop**, close the window. The game is saved: starting again carries on where it was.
+
+**If it does not start**
+
+- *"Podium needs Node.js"*: do step 2, then step 3 again.
+- *"Port 8080 is used by another program"*: close that program or restart the computer, then step 3.
+- *The window closes at once, or says it only works inside the unzipped folder:* it was run from
+  inside the ZIP. Unzip first (step 1) and run it from the `Podium-main` folder.
+
+Everything below is reference: how the game works, the screens, the rules and the code.
+
+---
+
+## What Podium is
+
 A team game for sales teams (a 60-minute session) about solving a Formula 1 team's infrastructure
 problems. It is built to be quick to understand and high energy: **there is nothing to set up and
 almost nothing to explain.** Once the server is running the game is open, and teams add themselves
@@ -512,8 +555,12 @@ Tap a team, or What we learned, in the chooser to hold it.
 
 **Requirements.** Node.js 18 or newer. There are no npm packages: do not run `npm install`.
 
-**Quick start on a Mac.** Double-click `start.command`. It finds Node (including nvm), starts Podium
-on this Mac only and opens `http://localhost:8080/`. From Terminal: `npm start`.
+**On one computer.** [Run it on the day](#run-it-on-the-day), at the top of this page: double-click
+`start.command` (Mac) or `start.bat` (Windows). Each finds Node (the Mac one also looks in nvm),
+checks it is version 18 or newer, starts Podium on this computer only and opens
+`http://localhost:8080/`; if Podium is already running it just opens the browser. Both set
+`NODE_USE_SYSTEM_CA=1`, so Node trusts the certificates the computer trusts (an office network that
+inspects HTTPS re-signs them). From a terminal: `npm start`.
 
 **On Wi-Fi for iPads.**
 
@@ -618,9 +665,12 @@ service and the tunnel above keep working as they are.
 
 | Symptom | Fix |
 | --- | --- |
-| `node: command not found` | Install Node 18+ from [nodejs.org](https://nodejs.org), or use `start.command`, which finds nvm. |
-| Port 8080 in use | `lsof -nP -iTCP:8080 -sTCP:LISTEN`, or `PORT=8181 npm start`. If it is Podium, a second start just opens the browser. |
-| "Podium needs its server" | An `.html` file was opened from Finder. Use `http://localhost:8080/`. |
+| "Podium needs Node.js", or `node: command not found` | Install the LTS version from [nodejs.org](https://nodejs.org) with the default options, then start again. `start.command` also finds nvm. |
+| macOS will not open `start.command` | It was downloaded, so macOS asks first: right-click → **Open**, or **System Settings** → **Privacy & Security** → **Open Anyway**, or in Terminal `sh start.command` from the Podium folder. If Terminal asks to access the folder, allow it. |
+| Windows shows "Windows protected your PC" | **More info** → **Run anyway**. `start.bat` only starts Node in this folder. |
+| `start.bat` says it only works inside the unzipped folder | It was run from inside the ZIP. **Extract All** first, then run it from the new folder. |
+| Port 8080 in use | If it is Podium, a second start just opens the browser. Otherwise close the other program or restart the computer; or use another port: `PORT=8181 npm start` (Mac: `PORT=8181 sh start.command`; Windows: `set PORT=8181` then `start.bat`, in a Command Prompt). On a Mac, `lsof -nP -iTCP:8080 -sTCP:LISTEN` shows the program. |
+| "Podium needs its server" | An `.html` file was opened as a file. Use `http://localhost:8080/`. |
 | "Reconnecting to the game server" | The server is restarting. It recovers on its own. |
 | An iPad shows no teams | Nobody has added one yet. Type a name under **Add your team** and tap once. |
 | "There is already a team called …" | That name is taken (capitals do not count). Tap the team in the list, or choose another name. |
@@ -646,6 +696,7 @@ service and the tunnel above keep working as they are.
 ## 11. Code and API
 
 ```text
+start.command, start.bat  the launchers: double-click to run on a Mac or on Windows (Run it on the day)
 server.mjs               Node HTTP server: static files, JSON API, state, persistence (no dependencies)
 wrangler.jsonc, cloud/   Podium on Cloudflare: Worker, Durable Object store, Fetch adapter, deploy and check scripts (HOSTING.md)
 Dockerfile, render.yaml, fly.toml, deploy/   the container alternative, not deployed (HOSTING.md, section 13)
@@ -767,6 +818,12 @@ The suites (`node:test`, no dependencies) cover:
   or old score bands, dead modules removed, the phases, the landing page, the driver's page (one
   control, no scrolling or zooming, the shared physics), and the host PIN appearing in no file under
   `public/` and exactly once in this README.
+- **Launchers:** this page opening with the three-step quick start (the ZIP link, both launchers,
+  no PIN value); `start.bat` stored with Windows line endings and plain ASCII, with the same port
+  and health check as `start.command`, and its two Node one-liners run for real; `start.command`
+  executable in git, run for real from a folder with spaces in its name (it starts the game and
+  opens the browser, and a second run only opens the browser); and the server opening the browser
+  itself when a launcher asks.
 - **Hosting:** where the server listens (`HOST`, `--lan`), the client IP behind each proxy
   `TRUST_PROXY` can name and forged headers being ignored, the response headers, a clean stop on
   SIGTERM, and the `Dockerfile`, `render.yaml` and `fly.toml` probing `/api/health` and holding no PIN.
