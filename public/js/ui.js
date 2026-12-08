@@ -238,8 +238,10 @@ export const INSTRUCTIONS = {
       "On a phone or an iPad: slide your left thumb on the steering pad, and hold GO with your right; slide down to BRAKE. With one hand, GO alone gets you round: the car follows the road by itself.",
       "Every corner has a speed, set by your car's aero grip. When the pit wall says LIFT, lift off: the car brakes for you. The green line on the road is the fast way round: out wide, in to the corner, out wide again.",
       "Too fast and the car slides wide, over the kerb and into the barrier. A crash costs about four seconds, then you are back on the track; a very fast one damages the front wing. Nobody is out of the race.",
-      "Practise while you wait. The race is three laps from five red lights: the grid is the ladder, so most seconds found starts on pole.",
+      "Twelve cars race: the teams, and grey computer cars that fill the grid. Go round them. Touch the back of the car ahead and you drop in behind it, slower; drive into it at speed and you crash. A car that runs into you costs you nothing.",
+      "Practise while you wait. The race is three laps from five red lights: the grid is the ladder, so most seconds found starts on pole, and the three best teams start ahead of every computer car.",
       "If nobody drives a car, or a driver's connection drops, the autopilot drives it at the pace the car deserves.",
+      "The podium and the points are for the teams, by the order you finish in among yourselves. Your result also says how many computer cars you beat.",
     ],
   },
   architect: {
@@ -258,7 +260,7 @@ export const INSTRUCTIONS = {
       "Nothing to set up: the game is open the moment a page is open. Teams add themselves on the table iPads, and the budget level is Standard unless you change it before the first lock.",
       "The timer is optional. Start timer (40 minutes unless you change it), Pause, add or remove minutes, or Reset timer to go back to no timer. When a timer reaches zero every table locks; Start timer or Reset timer reopens play.",
       "Watch the progress grid: each team against each table is not started, 1 of 3, 2 of 3 or done with its seconds, FIT and any upgrade. Rename or remove a team to fix a typo. Add upgrade lets you add a Solutions Architect's upgrade at any table.",
-      "The grid panel shows who has entered the race and which cars have a driver. Start race whenever the room is ready: any team that has not entered is entered with the car it has, and a car with no driver races on autopilot. Free seat releases a driver's seat before the start.",
+      "The grid panel shows who has entered the race and which cars have a driver. Start race whenever the room is ready: any team that has not entered is entered with the car it has, and a car with no driver races on autopilot. Computer cars fill the grid to twelve (ten teams get two, three teams get nine): they are in the race and in the classification, and take no points and no place on the podium. Free seat releases a driver's seat before the start.",
       "The race is three laps, about two minutes. Then Show readouts. Clear the race reopens play and releases the grid. Restart the experience empties the game for the next group.",
       "Several computers, one event: each table's computer can run its own copy of the game, linked to one main host. Everything teams do on a linked computer goes to the main host, and the main host's game comes back to every computer. Run the event (the timer, the teams, the race, restart) from the main host's Host controls and show its Projector. The pill in the corner of every screen says whether that computer is linked, and how many changes are waiting if the main host cannot be reached.",
     ],
@@ -267,8 +269,8 @@ export const INSTRUCTIONS = {
     title: "Projector",
     steps: [
       "Shows the lap-time ladder as teams add themselves: a car moves right the moment its team finishes a table, and the ticker shows the latest results. The grid panel shows who has entered and the address drivers type on a phone.",
-      "Start race needs the race password, which is the host PIN. Five red lights, then every car moves live on the circuit with the timing tower beside it. A car that crashes smokes and its line in the tower says CRASH until it is back.",
-      "After the flag: the podium, then readouts cycle through every team and What we learned; tap one to hold it on screen.",
+      "Start race needs the race password, which is the host PIN. Five red lights, then every car moves live on the circuit with the timing tower beside it: the teams' cars in their colours, the computer cars that fill the grid in grey. A car that crashes smokes and its line in the tower says CRASH until it is back.",
+      "After the flag: the teams' podium (each step says how many computer cars that team beat) and the classification of every car, then readouts cycle through every team and What we learned; tap one to hold it on screen.",
     ],
   },
 }

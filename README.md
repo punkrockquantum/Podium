@@ -132,8 +132,8 @@ the real regulations.
 - **The finale:** five red lights, then **three laps of Austin, driven live**: up accelerates, down
   brakes, left and right steer (on a phone, two thumbs). Too fast into a corner and the car slides
   wide and can crash; nobody is out of the race. A car with no driver runs on autopilot at the pace
-  it deserves. Then the podium,
-  a readout for every team and **What we learned**: the four principles with how the room did on each.
+  it deserves, and **computer cars** fill the grid to twelve, so there is always someone to race.
+  Then the teams' podium, a readout for every team and **What we learned**: the four principles with how the room did on each.
 
 ---
 
@@ -481,7 +481,10 @@ car; one who does not steer at all is about 2% slower than it; and one who brake
 loses to it.
 
 **A team's score** is its table points plus four times its race points (25, 18, 15, 12, 10, 8, 6,
-4, 2, 1 by finishing position). The podium is the race's finishing order.
+4, 2, 1 by finishing position **among the teams**). The podium is the first three teams home. The
+computer cars that fill the grid are in the race and in the classification, but they take no
+points and no step of the podium: a computer car that finishes ahead of a team costs that team
+nothing but the place on the road.
 
 ---
 
@@ -501,7 +504,8 @@ a run-off strip, then the barrier.
 - **Latest results**, newest first: "Ru-La-La found 0.31 s at CFD Supercomputer", "Squidward: not
   allowed at OEMs, over the CapEx cap", "Ru-La-La earned an upgrade at Datacenter & Power";
 - **the grid**: every team with its car's four bars, whether it has entered and whether it has a
-  driver, and the address drivers type on a phone (`<this address>/drive.html`).
+  driver, how many computer cars will join them, and the address drivers type on a phone
+  (`<this address>/drive.html`).
 
 **Entering.** Once a team has finished at least one table, its hub shows **Enter the race**, with
 the car so far. One confirmation ("This locks your car. Tables you have not finished stay on the
@@ -559,20 +563,65 @@ driver's screen (front wheels turning with the steering, the rear light lit unde
 projector's circuit and ladder, on the grid, the hub, the podium and the readouts. It is no real
 team's car. (The wind tunnel at the CFD table keeps its side view.)
 
+**Computer cars.** The teams do not race alone. When the race starts, computer cars fill the grid
+to **twelve cars**, and there are never fewer than two: ten teams get two, three teams get nine,
+one team gets eleven.
+
+- **Who they are:** invented outfits with a number and a muted livery, drawn like every other car:
+  Biscuit Tin GP, Turnip Racing, Lawnmower GP, Soggy Bottom, Plan B Racing, Spare Parts, Wobbly
+  Wheel, Gravel Hunters, Late Brakers, Bold Strategy, Pit Lane Pigeons, Teapot Racing. Which of the
+  twelve turn up, and how quick each is, follows from the race's start time alone, and is saved
+  with the grid: the same saved race always gives the same computer cars and the same result,
+  after a restart and on a cloud host too.
+- **How quick:** spread evenly from a little slower than the standard car (0 to 2% slower) to
+  about the reference build (four tables in the zone, no upgrades: they are 4 to 5.5% faster than
+  the standard car, it is 5.8%). A team that gets every table right beats them all even on
+  autopilot; a team with the standard car needs a driver to beat more than a few.
+- **How they drive:** the same autopilot as a team's car with no driver, each with its own share of
+  the racing line. The grid is two files, and each computer car keeps to the side it started on,
+  and gets away a moment (0.12 s a slot) after the slot ahead, so the field leaves in order.
+- **Where they start:** the three best teams start ahead of every computer car; behind them the
+  other teams are spread evenly through the computer cars, the quickest computer car first.
+- **In the results:** the timing tower and the full classification show every car, computer cars
+  in grey and marked. The podium, the points, the readouts and What we learned are for the teams
+  only, by the order the teams finished in among themselves; and each team is told how many
+  computer cars it beat ("Beat 7 of 9 computer cars").
+
+**Other cars on the road.** Contact is decided on each driver's own page, for that driver's car
+alone; the server referees progress, not contact.
+
+- **A touch:** catch the car ahead and touch the back of it, and the car drops in behind it a
+  little slower (2 m/s slower than the car it touched): the place is won by going round. Lean on a
+  car alongside and the car is held off it and loses speed for as long as it leans.
+- **A crash:** drive into the back of a car 12 m/s (about 45 km/h) or more faster than it is
+  going, typically by not braking for a corner the car ahead is braking for, and it is a crash for
+  the car that did it: stopped, three seconds, back on the track, as at the barrier. At 25 m/s or
+  more it costs the front wing too.
+- **Whose doing it is:** a car that is run into from behind loses nothing. A car on autopilot
+  (a computer car, or a team's car with no driver) holds its line when a driver catches it; when
+  it catches a driver, it goes round. Cars on autopilot make room for each other on the screen.
+- **Grace:** no car can be touched for the first four seconds after it may leave its grid slot, or
+  for three seconds after it has been put back on the track; and a car that has crashed is not
+  there to be hit until it is back.
+- The screen says **CONTACT** for a touch (never in place of LIFT), and **CRASH** for a crash; the
+  projector shows a crash from contact as it shows any other.
+
 **The race.** The host taps **Start race** (or the projector's Start race with the race password).
 Eight seconds later, after five red lights, it is lights out. A car held by an FIA start penalty
 waits its seconds. The projector shows the circuit from above with every car moving live in its
-team colour (a white ring means a driver is at the wheel), each with its name on a plate that is
-kept clear of the other plates, the lights, and a timing tower: position, team, driver or autopilot,
-the car's four bars, lap and gap. A car that has crashed turns on the spot and smokes, and its line
+team colour (a white ring means a driver is at the wheel; the computer cars are grey), each with its
+name on a plate that is kept clear of the other plates, the lights, and a timing tower with every
+car: position, name, driver, autopilot or computer car, the car's four bars, lap and gap. A car that has crashed turns on the spot and smokes, and its line
 in the tower says **CRASH** until it is back on the track.
 
 - **No driver, no problem:** a car with no driver at lights out is driven by the autopilot, which
   steers part of the racing line, brakes a little early and never uses all of a corner's speed:
   competent, and beatable. It never leaves the road. A driver whose reports stop for three seconds
   (in the middle of a crash, too) is taken over by the autopilot from where the car was.
-- **The finish:** when the first car has completed three laps, the others have 20 seconds to
-  finish; then the race is classified, by finishing time and then by distance covered.
+- **The finish:** when the first car (a team's or a computer's) has completed three laps, the
+  others have 20 seconds to finish; then the race is classified, by finishing time and then by
+  distance covered. The projector shows the teams' podium, each step with how many computer cars
+  that team beat, and under it the classification of all twelve cars.
 
 **How the live race works.** Each driver's browser simulates its own car with the shared physics
 (`public/js/physics.js`: one pure module, a fixed 1/60 s step, deterministic; the car is placed in
@@ -581,7 +630,11 @@ relative to the road) and reports its distance, its speed, where it is across th
 it has crashed four times a second; the answer to a report is the live race, so a driver needs no
 second request. The projector and spectators read the same small snapshot a few times a second
 and glide the cars between readings. None of this touches the saved game or its version: only the
-grid, the start and the final classification are saved. The server keeps the official clock and
+grid (the teams' cars and the computer cars), the start and the final classification are saved. A
+computer car needs no reports: it is where its own run puts it, and each screen works that run out
+for itself from the saved grid. The server works the runs out once per race, two cars per request,
+and keeps them in memory; if it loses them (a restart, a cloud host waking) it works them out again
+the same way. The server keeps the official clock and
 checks every report: the seat's token, a car on the grid, forward progress, and a ceiling on how far
 that car could possibly have got (its autopilot run played 10% faster, plus 25 m; a perfect drive
 is about 6% faster). The position across the road and the crash are bounded and optional: the
@@ -591,9 +644,10 @@ the server loses its live snapshot mid-race (a restart, or a cloud host putting 
 
 **Each readout** shows:
 
-- one line: "You found 1.26 s per lap and started P1; you finished P2 of 10.";
-- the seconds found, the finishing position, the grid position and the race time (driven, or on
-  autopilot), and the points;
+- one line: "You found 1.26 s per lap and started P1; you finished P2 of 10 teams, and beat 2 of 2
+  computer cars.";
+- the seconds found, the finishing position among the teams, the computer cars beaten, the grid
+  position and the race time (driven, or on autopilot), and the points;
 - **the car you built:** the four bars, and one line on it ("Your CFD Supercomputer result gave you
   the best aero grip on the grid");
 - each table's final scene thumbnail with its seconds, FIT and one line (*Finished in the zone*,
@@ -602,8 +656,8 @@ the server loses its live snapshot mid-race (a restart, or a cloud host putting 
 - **What you could have done differently:** 2–3 suggestions, each naming the dial, the better
   setting, the seconds and FIT gain, why it matters and how a provider helps.
 
-Readouts are at `/race.html?team=<id>` and are listed in the host controls. Once the host taps
-**Show readouts**, the projector cycles through every team every 20 seconds and ends on **What we
+Readouts are at `/race.html?team=<id>` and are listed in the host controls, for the teams only.
+Once the host taps **Show readouts**, the projector cycles through every team every 20 seconds and ends on **What we
 learned**: the four principles, each with how the room did ("6 of 9 teams finished in the zone").
 Tap a team, or What we learned, in the chooser to hold it.
 
@@ -853,6 +907,8 @@ service and the tunnel above keep working as they are.
 | "Your car is on the grid" | The team has entered the race: its car is locked. Only the host's **Clear the race** releases the grid. |
 | "The race has run: decisions are locked" | The host can **Clear the race** to reopen play. |
 | "Another device is already driving for this team" | One driver per team. The driver can **Give up the seat**, or the host can **Free seat** in the grid panel, before the start. |
+| Grey cars in the race that are nobody's team | Computer cars: they fill the grid to twelve, race on autopilot, and take no points and no step of the podium. Each team's result says how many of them it beat. |
+| "A computer car drove into me" | A car on autopilot holds its line when a driver catches it, and goes round a driver it catches; a car that is run into from behind loses nothing. A driver who drives into the back of a car loses speed, or crashes if much faster than it. |
 | A car is not moving in the race | Its driver is not accelerating: **Up** (or Space) on a keyboard, **GO** on a touch screen. If it says **CRASH**, it is back in three seconds; if it says **BARRIER**, steer away and accelerate, or hold Down (BRAKE) to back out. If the driver has gone, the autopilot takes the car after three seconds. |
 | No thumb pads on a phone | They appear on a touch screen, at the first touch. On a laptop the arrow keys drive. |
 | The driver's car jumps ahead after the phone was locked | The page was asleep: the autopilot drove the gap, as the server's did. |
@@ -889,7 +945,7 @@ public/js/track.js       the circuit: cota.js's centreline as a road with a widt
 public/js/line.js        the racing line as data (track.js works it out; a test checks the two agree)
 public/js/physics.js     the race's physics: one pure fixed-step simulation of a steered car (the driver, the autopilot, the server's checks, the tests)
 public/js/f1car.js       the car, seen from above: one drawing in code for the canvas and for SVG
-public/js/raceday.js     the grid, the official view of each car, the checks on a driver's reports, the classification
+public/js/raceday.js     the grid and its computer cars, the official view of each car, the checks on a driver's reports, the classification
 public/js/drive.js       the driver's page: the keys and the thumb pads, the canvas, the braking cue, crashes, the reports
 public/js/carview.js     the car's four attributes as bars (hub, driver, projector, readout)
 public/js/qr.js          a small QR code encoder for the driver's address (byte mode, level L, versions 1–5)
@@ -923,10 +979,16 @@ is written when the third dial locks; `upgrades[table] = { id, gain, at, by }`; 
 text }` for the projector's ticker (`kind` is `found`, `blocked` or `upgrade`). `seats[team] =
 { hash, at }` records who holds each car's driving seat: the hash of a token only the driver's
 browser has. `race` is null, or `{ format, startedBy, startsAt, grid, result }`: `startsAt` is lights
-out; each `grid` entry is `{ id, name, color, slot, seconds, points, done, car: { aero, power,
-consistency, pitwall }, hold }`; `result` is null until the race is classified, then `{ finishedAt,
-classification: [{ id, position, grid, time, gap, laps, dist, driver, racePoints }] }`. The live
-race (each driver's last report, each car's autopilot run) is kept in memory only.
+out; a team's `grid` entry is `{ id, name, color, slot, seconds, points, done, car: { aero, power,
+consistency, pitwall }, hold }` and a computer car's is `{ id: "n1"…, npc: true, name, number, color,
+slot, car, hold, share, bias }` (its line: the share of the racing line it uses and the metres it
+keeps to its side of it); `result` is null until the race is classified, then `{ finishedAt,
+classification: [...] }` with a row for every car: `{ id, position, grid, time, gap, laps, dist,
+driver }` and, for a team, `teamPosition`, `racePoints`, `beat` and `npcs` (its place among the
+teams, the points for it, and how many of the computer cars it beat), or for a computer car `npc:
+true` and `racePoints: 0`. `format` is 4; a race saved in format 3 (before there were computer
+cars) is brought up to it on load, and any other is cleared. The live race (each driver's last
+report, each car's autopilot run) is kept in memory only.
 
 **Routes.** Host routes need the header `x-pin: <HOST_PIN>`. SA routes need `x-pin: <LEADER_PIN>` and
 `x-station: <table>`, and the host PIN works for any table. A PIN travels only in that header or in
@@ -998,16 +1060,26 @@ The suites (`node:test`, no dependencies) cover:
   and a clumsy one losing to it (printed as `[race]` lines); the braking cue, the racing line and
   the pit wall; the car's attributes from every table result; the grid; the official view of a car
   (autopilot, driver, a driver who drops); the checks on a driver's reports, with and without the
-  lateral position and the crash flag; the end of the race, the classification, the podium, the
-  readout and a full grid of ten cars.
+  lateral position and the crash flag; the end of the race, the classification, the podium and the
+  readout; computer cars (how many for 1, 3, 5 and 10 teams, where they start, invented names and
+  muted liveries, their pace from a little under the standard car to just under the reference
+  build, the same cars again from the same start time, each on the road for three laps); the
+  results with computer cars (every car classified, the teams ranked among themselves, the points
+  and the podium theirs alone, "Beat 2 of 3 computer cars"); contact between cars (a touch, a
+  crash, leaning on a car alongside, a car run into from behind losing nothing, the grace after
+  the start and after a recovery, a crashed car not there to be hit, cars a lap apart, a whole
+  race stuck behind a slower car); and a full grid of ten teams and two computer cars.
 - **Server:** a new game open with no host action, teams adding themselves (name checks, duplicates,
   the 10-team limit, the per-address limit), the timer (start, pause, resume, add, reset, expiry), the
   host PIN on every host and SA route and in no response, choices with no brief step, one-tap locks,
   the third lock finishing and scoring the table, a finished table refusing changes, the SA upgrade
   rules, the capped ticker, the removed routes answering 404, entering the race, the driving seat,
   the race from the host's start to a classification that is saved once (the live race never
-  touching the saved game), a driver's reports and finish, a live snapshot lost mid-race, clearing
-  the race, rate limiting, persistence, migration of older saves (from a fixture written by the
+  touching the saved game), twelve cars on the grid for one team and for three, the computer cars
+  saved with the grid and exactly where they were after a restart, no seat and no reports for a
+  computer car, a driver's reports and finish, a live snapshot lost mid-race, the teams' points and
+  the computer cars each beat, a race saved before there were computer cars brought up to date
+  and hostile computer cars in a save refused, clearing the race, rate limiting, persistence, migration of older saves (from a fixture written by the
   server before the simplification), a damaged save, and static-file safety.
 - **QR:** the Reed–Solomon codewords against a published example, the symbol's fixed patterns, and
   a small decoder that reads every size of symbol back.
@@ -1046,6 +1118,9 @@ The suites (`node:test`, no dependencies) cover:
 - **Hosting:** where the server listens (`HOST`, `--lan`), the client IP behind each proxy
   `TRUST_PROXY` can name and forged headers being ignored, the response headers, a clean stop on
   SIGTERM, and the `Dockerfile`, `render.yaml` and `fly.toml` probing `/api/health` and holding no PIN.
+- **Cloud** also runs a race through the adapter with computer cars on the grid: saved with it,
+  chosen by the start time, and every car where it would have been, and classified the same, after
+  an eviction mid-race; and ten drivers with two computer cars among them.
 - **Cloud** (plain Node, no Workers runtime): the Fetch adapter against the real Node server (GET,
   POST with a JSON body, headers, status codes, a 404, a malformed and an oversized body), the store
   seam (the file store unchanged; on a fake of a Durable Object's storage the game survives an
@@ -1057,7 +1132,14 @@ The suites (`node:test`, no dependencies) cover:
   Right, Down, reverse, W A S D and Space) moving the car along and across the road with the page
   never scrolling, then a barrier crash at speed and the recovery; at a phone's size, two thumbs
   at once on the steering pad and GO, the thumb slid from GO to BRAKE, a touch anywhere else, in
-  portrait and in landscape, with nothing scrolling or zooming.
+  portrait and in landscape, with nothing scrolling or zooming; then a race with two teams and ten
+  computer cars: twelve cars on the projector's circuit, each the new drawing with its own name
+  plate (none covering another), twelve lines in the timing tower with the computer cars marked;
+  the driver's car drawn on the road in its team's colour; the driver lets the field go, drives
+  flat out into the back of a car braking for the first corner and crashes on the tarmac, which
+  the projector shows; the car is put back and carries on; at the flag the podium has the two
+  teams and no computer car, the classification all twelve, and the readouts are the teams' only,
+  each with the computer cars it beat; no JavaScript errors.
 - **Browser** (headless Chrome, skipped if Chrome is not installed): from an empty game with no host
   action, a team adds itself on a table iPad, sees the mission card with nothing selected and nothing
   marked, opens and closes the hint without the page moving, locks three dials (the page holds still
@@ -1065,5 +1147,6 @@ The suites (`node:test`, no dependencies) cover:
   projector's ladder and ticker show the result; the SA adds an upgrade from a phone; the host
   controls open behind one masked PIN field and start and reset the timer; then the race: a team
   enters from its hub, a driver takes the wheel on a phone and practises, the host starts the race,
-  one car is driven by holding the control while the others run on autopilot, the race classifies
-  itself and the projector shows the podium, the readouts and What we learned; no JavaScript errors.
+  one car is driven by holding the control while the others (two teams' cars and nine computer
+  cars) run on autopilot, the race classifies itself and the projector shows the teams' podium, the
+  classification of all twelve, the readouts and What we learned; no JavaScript errors.

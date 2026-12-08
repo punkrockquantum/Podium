@@ -159,7 +159,7 @@ jump to where the autopilot would have them until their drivers' next reports ar
 | | Kept? |
 | --- | --- |
 | Teams, choices, finished tables, upgrades, the ticker, the timer, who has entered, who holds each seat, the race's grid, start and result | **Kept**: saved in Cloudflare's storage as part of every change. |
-| The live race while it runs (each driver's last reported position) | In memory only. If it is lost, the race carries on from the saved grid and the clock, and still classifies. |
+| The live race while it runs (each driver's last reported position, and every car's autopilot run, the computer cars' included) | In memory only. If it is lost, the race carries on from the saved grid and the clock, and still classifies: the computer cars are part of the saved grid, and their runs are worked out again, two a request. |
 | Across an update, or after hours with no visitors | **Kept.** Cloudflare puts the idle game to sleep and wakes it on the next visit, exactly as it was. |
 | A running timer while nobody is watching | It keeps time: the next visit sees the right countdown, or "Time is up". |
 | Wrong-PIN counters and the "too many new teams" counter | Not kept: they start again after an update or a sleep. |
@@ -187,7 +187,7 @@ that matters.
 | --- | --- | --- |
 | Requests to the Worker | 100,000 a day, counted from midnight UTC | One per screen per second while the room is playing: **about 54,000 for a 60-minute session with 15 screens.** The race adds **about 8,000** (below), and ten drivers' phones waiting for the start a few thousand more: **about 70,000 for a full session.** Loading pages, scripts and styles is free and not counted. |
 | Requests to the game's storage object | 100,000 a day | The same requests, counted again. |
-| Computing time per request | 10 ms | About 0.01–0.1 ms for ordinary requests, measured for a full game of ten teams with every table finished (on a development machine, through the same code path). Waking the game from sleep takes about 1 ms. The heaviest requests are the first few after the race starts, which work out two cars' autopilot runs each (a steered car, three laps): about 2.5–3 ms. Starting the race takes about 0.6 ms, a poll of the live race about 0.02 ms, classifying it about 0.15 ms. |
+| Computing time per request | 10 ms | About 0.01–0.1 ms for ordinary requests, measured for a full game of ten teams with every table finished (on a development machine, through the same code path). Waking the game from sleep takes about 1 ms. The heaviest requests are the first six after the race starts (and the first six after the game wakes mid-race), which work out two cars' autopilot runs each for the full grid of twelve (the teams' cars and the computer cars; a steered car, three laps, about 1.2–1.5 ms a car): 2.3–3.4 ms each, measured over repeated races through the Worker's adapter. After that the runs are kept in memory for the race. Starting the race (choosing the computer cars and building the grid) takes about 0.6 ms, a poll of the live race with twelve cars about 0.02 ms (a 650-byte answer; about 1 KB with ten drivers), classifying it about 0.15 ms. |
 | Time the game is awake | 13,000 GB-seconds a day, which is about 28 hours for one game | At most 24 hours a day, so this cannot run out. |
 | Writes to storage | 100,000 rows a day | One per change (a team added, a choice locked, an upgrade, the timer, an entry, a seat): a few hundred in a session. The whole race is two writes: the grid at the start and the classification at the end. Reading a screen, and the live race, write nothing. |
 | Stored data | 5 GB in total, 8 MB per saved value | About 18 KB for ten teams with every table finished and a classified race. |
@@ -205,7 +205,9 @@ and the projector and anyone watching read the live race about three times a sec
 drivers, a projector and a few spectators that is about 8,000 requests, each a fraction of a
 millisecond of computing. The live race is kept in the game's memory, not in storage: if Cloudflare
 restarted the game mid-race, the cars would carry on from the saved grid and the clock, on
-autopilot until their drivers' next reports arrive.
+autopilot until their drivers' next reports arrive. The computer cars that fill the grid to twelve
+add no requests: nobody reports for them. Each is where its own run puts it, and its run follows
+from its saved grid entry, so it costs the game one run (about a millisecond and a half) per race.
 
 **A linked event.** When the tables play on linked laptops, their browsers ask their own laptop,
 not Cloudflare. Each laptop asks the hosted game "anything new?" every 2.5 seconds (answered before

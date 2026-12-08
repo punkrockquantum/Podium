@@ -6,6 +6,7 @@ import { boardFor, allBoards } from "../public/js/model.js"
 import { sceneLabels } from "../public/js/scene.js"
 import * as C from "../public/js/catalog.js"
 import { DEFAULT_PINS } from "../server.mjs"
+import { COMPUTER_CARS } from "../public/js/raceday.js"
 
 const root = new URL("../", import.meta.url)
 const read = (path) => readFileSync(new URL(path, root), "utf8")
@@ -139,6 +140,14 @@ test("the driver's page: arrow keys and thumb pads, no scrolling or zooming, the
   const readme = read("README.md")
   assert.match(readme.slice(0, readme.indexOf("## What Podium is")), /arrow keys on a laptop or two thumbs on a phone/, "the quick start says how to drive")
   for (const w of ["**Up** accelerates", "**Down** brakes", "**Left** and **Right** steer", "**W A S D**", "racing line", "run-off strip", "barrier", "**Nobody\n  retires:**", "front wing", "public/js/f1car.js"]) assert.ok(readme.includes(w), `the README lacks "${w}"`)
+  /* Computer cars and contact: said in the README, on the waiting screen and in the instructions, in the same words as the game uses. */
+  const flat = readme.replace(/\s+/g, " ")
+  for (const w of ["**Computer cars.**", "ten teams get two, three teams get nine", "Beat 7 of 9 computer cars", "**Other cars on the road.**", "a car that is run into from behind loses nothing", "among the teams", "`format` is 4"]) assert.ok(flat.includes(w), `the README lacks "${w}"`)
+  for (const c of COMPUTER_CARS) assert.ok(flat.includes(c.name), `the README does not name ${c.name}`)
+  const instructions = read("public/js/ui.js")
+  for (const w of ["grey computer cars that fill the grid", "A car that runs into you costs you nothing", "how many computer cars you beat", "ten teams get two, three teams get nine", "take no points and no place on the podium"]) assert.ok(instructions.includes(w), `the instructions lack "${w}"`)
+  assert.match(drive, /Twelve cars race: the teams, and grey computer cars that fill the grid/, "the waiting screen says who else is racing")
+  assert.match(read("HOSTING.md"), /full grid of twelve[^|]*2\.3–3\.4 ms each/, "the hosting notes give the measured cost of a full grid")
   assert.ok(!/CAR_PATH/.test(read("public/js/raceview.js")), "the projector no longer uses the old side view")
 })
 
