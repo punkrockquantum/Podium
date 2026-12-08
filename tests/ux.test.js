@@ -105,21 +105,37 @@ test("phases come from the shared state", () => {
   assert.equal(playOpen({ ...s, race: { result: null } }), false, "the race locks every table")
 })
 
-test("the driver's page: one control, no scrolling or zooming, and the same physics as the server", () => {
+test("the driver's page: arrow keys and thumb pads, no scrolling or zooming, the new car drawn in code, and the same physics as the server", () => {
   const page = read("public/drive.html")
   assert.match(page, /<meta name="viewport" content="[^"]*maximum-scale=1, user-scalable=no/, "the page cannot be pinch-zoomed")
-  assert.ok(page.includes("Hold anywhere to accelerate, release to brake"))
+  assert.ok(page.includes("up accelerates, down brakes, left and right steer"))
+  for (const id of ["padSteer", "padPedals", "padGo", "padBrake", "road", "miniMap"]) assert.ok(page.includes(`id="${id}"`), `the driving view has #${id}`)
   const css = read("public/css/app.css")
   assert.match(css, /\.drive-view \{[^}]*touch-action: none;[^}]*user-select: none;/, "the driving view takes every touch itself")
+  assert.match(css, /\.pad \{[^}]*touch-action: none;[^}]*user-select: none;/, "and so do the thumb pads")
+  assert.match(css, /body\.touch-drive \.pad \{ display: flex; \}/, "the pads show on a touch screen only")
   assert.match(css, /body\.driving \{[^}]*overflow: hidden;[^}]*position: fixed;/, "and the page under it cannot scroll")
   const drive = read("public/js/drive.js")
   for (const name of ["carSetup", "createCar", "step", "autopilot", "brakeCue"]) assert.match(drive, new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\} from "/js/physics.js"`), `the driver's browser runs the shared ${name}`)
-  assert.ok(/"Space"/.test(drive) && /pointerdown/.test(drive), "hold a finger, or hold Space")
+  /* Up, down, left and right; W, A, S, D; and Space still accelerates. */
+  assert.match(drive, /go: \["ArrowUp", "KeyW", "Space"\], brake: \["ArrowDown", "KeyS"\], left: \["ArrowLeft", "KeyA"\], right: \["ArrowRight", "KeyD"\]/)
+  assert.match(drive, /keysDown\.add\(e\.code\)\n\s+\/\* The arrow keys and Space drive the car: they never scroll the page\. \*\/\n\s+e\.preventDefault\(\)/)
+  assert.ok(/pointerdown/.test(drive) && /pointermove/.test(drive) && /pointercancel/.test(drive), "thumbs are followed by pointer, so two can be down at once")
   for (const type of ["touchmove", "gesturestart", "contextmenu", "selectstart"]) assert.ok(drive.includes(`"${type}"`), `${type} is stopped while driving`)
+  assert.match(drive, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/, "camera shake, the spin and the flash respect reduced motion")
+  assert.ok(!/AudioContext|new Audio\(|\.play\(\)/.test(drive + read("public/js/raceview.js")), "no sound: nothing can surprise the room")
   assert.ok(!/WebSocket|EventSource/.test(drive + read("public/js/raceview.js") + read("server.mjs")), "plain HTTP requests only")
   assert.ok(!/Math\.random/.test(read("public/js/physics.js") + read("public/js/car.js") + read("public/js/raceday.js") + read("public/js/track.js")), "nothing in the race is random")
   const server = read("server.mjs")
   assert.match(server, /import \{ buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS, DROP_S \} from "\.\/public\/js\/raceday\.js"/, "the server judges the race with the same modules")
+
+  /* One drawing of the car, in code, for every screen: no image files, no real team. */
+  const car = read("public/js/f1car.js")
+  for (const part of ["nose", "front wing", "endplates", "wheels", "sidepods", "cockpit", "halo", "helmet", "engine cover", "rear wing"]) assert.ok(car.toLowerCase().includes(part), `the car has its ${part}`)
+  assert.ok(!/\.(png|jpg|jpeg|gif|webp|svg)["'`]/.test(car) && !/<img|new Image/.test(car), "drawn in code: no image files")
+  assert.ok(!/ferrari|mercedes|red bull|mclaren|williams|alpine|aston|haas|sauber|audi|cadillac/i.test(car + read("public/js/raceday.js")), "no real team is named")
+  for (const file of ["drive.js", "raceview.js", "station.js", "podium.js", "readoutview.js", "host.js"]) assert.match(read(`public/js/${file}`), /from "(\/js|\.)\/f1car\.js"/, `${file} draws the same car`)
+  assert.ok(!/CAR_PATH/.test(read("public/js/raceview.js")), "the projector no longer uses the old side view")
 })
 
 test("no screen marks a setting as right, wrong or in use today, and nothing names the setting of an open dial", () => {

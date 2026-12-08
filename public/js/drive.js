@@ -642,6 +642,14 @@ function showStanding(me) {
   const behind = row ? order[row.position] : null
   const gapS = (a, b) => (Math.abs(a.d - b.d) / Math.max(20, me?.v || 0)).toFixed(1)
   setText(hud.hudGap, practising || !row ? " " : ahead ? `−${gapS(ahead, row)} s to P${ahead.position}` : behind ? `+${gapS(row, behind)} s ahead` : " ")
+  /* Where this browser's car is, for anyone looking at the page from outside (the tests do): a few times a second, never per frame. */
+  if (mine) {
+    view.dataset.dist = mine.dist.toFixed(1)
+    view.dataset.lat = mine.lat.toFixed(2)
+    view.dataset.speed = mine.v.toFixed(1)
+    view.dataset.crashes = String(mine.crashes)
+    view.dataset.surface = String(mine.surface)
+  }
 }
 
 function showHud(cue, t) {

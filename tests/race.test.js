@@ -370,8 +370,9 @@ test("crashes: the barrier at speed is a crash, slowly it just stops the car; a 
   assert.ok(back.v < -3 && back.v >= -BASE.reverseV - 1e-9 && back.dist < slow.dist - 4, `backing out at ${(-back.v).toFixed(1)} m/s`)
   run(back, standard, IDLE, 1.5)
   assert.equal(back.v, 0, "letting go stops it")
+  const stopped = back.dist
   run(back, standard, GO, 1)
-  assert.ok(back.v > 5, "and the throttle goes forward again")
+  assert.ok(back.v > 2 && back.dist > stopped + 1, "and the throttle goes forward again, slowly on the run-off strip")
   const moving = run(carAtSpot(BACK_STRAIGHT, 0, 30), standard, hands(0, 1), 3)
   assert.ok(moving.v <= 0 && moving.v > -BASE.reverseV - 1e-9, "braking from speed stops the car before it backs up")
   const braked = run(carAtSpot(BACK_STRAIGHT, 0, 60), standard, hands(0, 1), 0.5)
