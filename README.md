@@ -15,9 +15,8 @@ Three steps, about five minutes, on a Mac or a Windows laptop. No account is nee
 **The first time, the computer may refuse**, because the file came from the internet:
 
 - **Mac:** right-click `start.command` → **Open** → **Open**. If there is no Open button: Apple menu →
-  **System Settings** → **Privacy & Security** → **Open Anyway**. If that fails too: open the
-  **Terminal** app, type `sh ` (with the space), drag `start.command` into the Terminal window and
-  press Return.
+  **System Settings** → **Privacy & Security** → **Open Anyway**. If that fails too: open **Terminal**,
+  type `sh ` (with the space), drag `start.command` into the window and press Return.
 - **Windows:** in the blue "Windows protected your PC" box, click **More info** → **Run anyway**.
 
 **During the event**
@@ -28,6 +27,7 @@ Three steps, about five minutes, on a Mac or a Windows laptop. No account is nee
 - **Teams** play in the page that opened (`http://localhost:8080/`): tap your table, add your team,
   make three choices. If the pill says `Main host not reachable`, carry on: this computer keeps
   everything and sends it by itself when the link is back.
+- **The race:** one of each team drives, with the arrow keys on a laptop or two thumbs on a phone.
 - **The host and the big screen:** **Host controls** and **Projector** are links at the bottom of
   that first page. On linked computers the event is run from the main host, and the page links to
   the main host's as well. Host controls asks for [the host PIN](#the-host-pin).
@@ -129,8 +129,10 @@ the real regulations.
   not played is the standard car.
 - **Enter the race.** When a team has done as many tables as it can, it taps **Enter the race** on
   its hub. That locks its car. One member then taps **Drive**, there or on a phone.
-- **The finale:** five red lights, then **three laps of Austin, driven live**: hold to accelerate,
-  release to brake. A car with no driver runs on autopilot at the pace it deserves. Then the podium,
+- **The finale:** five red lights, then **three laps of Austin, driven live**: up accelerates, down
+  brakes, left and right steer (on a phone, two thumbs). Too fast into a corner and the car slides
+  wide and can crash; nobody is out of the race. A car with no driver runs on autopilot at the pace
+  it deserves. Then the podium,
   a readout for every team and **What we learned**: the four principles with how the room did on each.
 
 ---
@@ -472,9 +474,11 @@ standard car:
 The hub, the driver's page and the projector show the four attributes as bars, each with its reason
 ("Aero grip +4.1%: CFD Supercomputer in the zone"). The spread is kept realistic: on autopilot the
 best possible car (the best answer at every table, with the largest upgrade on each) finishes the
-race **about 7.7% sooner** than the standard car, four in-zone tables without upgrades about 5.8%,
-and four breaches about 6% later. The build matters, and so does the driving: a driver who brakes
-on the cue is about 4% quicker than the autopilot in the same car.
+race **about 7.6% sooner** than the standard car, four in-zone tables without upgrades about 5.8%,
+and four breaches about 6% later. The build matters, and so does the driving: a driver who steers
+towards the racing line and lifts on the cue is about 4% quicker than the autopilot in the same
+car; one who does not steer at all is about 2% slower than it; and one who brakes late crashes and
+loses to it.
 
 **A team's score** is its table points plus four times its race points (25, 18, 15, 12, 10, 8, 6,
 4, 2, 1 by finishing position). The podium is the race's finishing order.
@@ -485,7 +489,8 @@ on the cue is about 4% quicker than the autopilot in the same car.
 
 The race is the Austin 2027 Grand Prix at the Circuit of the Americas: **three laps, about two
 minutes**, driven live. The circuit is `cota.js`'s centreline, shortened to a 1,600 m game lap of
-about 36 seconds for the standard car.
+about 36 seconds for the standard car, as a road with a width: 11 m of tarmac, a kerb either side,
+a run-off strip, then the barrier.
 
 **Before the race** the projector shows:
 
@@ -510,36 +515,77 @@ tapping the team. The QR code is drawn by a small encoder of our own (`public/js
 (a random token kept in that browser; other devices for that team watch). The driver can give the
 seat up before the start, and the host can free it. While waiting, the driver can **practise**.
 
-- **One control:** hold anywhere on the screen (or hold Space) to accelerate, release to brake. The
-  car steers itself along the circuit.
-- **Every corner has a speed**, set by the car's aero grip. Arrive faster and the car runs wide,
-  scrubs its speed and is slow to pick up again: it costs time, and nothing else (no crashes, no
-  retirements).
-- **The braking cue:** a red band on the road where to lift, a countdown, and **LIFT**. How early it
-  shows, and whether it is on time, is the car's pit wall.
+- **On a keyboard:** **Up** accelerates, **Down** brakes (and, held from a standstill, backs the car
+  up, so it can get out of a barrier), **Left** and **Right** steer. **W A S D** do the same, and
+  **Space** accelerates. The keys drive the car and never scroll the page.
+- **On a touch screen:** a steering pad under the left thumb (slide left and right), and **GO** over
+  **BRAKE** under the right thumb (slide down from one to the other). Both thumbs work at once, in
+  portrait and in landscape; a touch anywhere else on the screen accelerates too. With one hand, GO
+  alone gets a car round: it follows the road by itself.
+- **The car is really steered.** Steering sets where the car points relative to the road: hold left
+  and it moves left across the road; let go and it runs on parallel to the road, where it is. So a
+  driver who never steers still follows every corner, down the middle. The **racing line** (out
+  wide before a corner, in to the apex, out wide again) bends less than the road and can be taken
+  faster: it is drawn on the road as a green dashed line, and over three laps it is worth about 9%
+  against the middle of the road.
+- **Every corner has a speed**, set by the car's aero grip and the line being driven. Arrive faster
+  and the tyres slide: the car cannot follow the road, drifts to the outside, on to the red and
+  white **kerb** (a little grip and speed lost), then the **run-off strip** (a lot of both), then
+  the **barrier**.
+- **Crashes.** Reaching the barrier at more than about 55 km/h is a crash: sparks, a spin, **CRASH**
+  on the screen, the car stopped. Three seconds later it is put back on the tarmac at that point,
+  facing the right way, from a standstill: about four seconds lost in all. A crash at more than
+  about 145 km/h also damages the **front wing**, which costs 6% of the car's grip to the end of the
+  race (the car is drawn with half its wing missing, and the pit wall allows for it). A slow touch
+  just stops the car against the barrier: steer away and accelerate, or back out. **Nobody
+  retires:** every car carries on to the finish.
+- **The braking cue:** a red band on the road where to lift, a countdown, **LIFT**, and which way
+  the corner goes. **Lift when it says LIFT and the car brakes for you**; the brake pedal is there
+  for everything else. The cue knows the racing line: on it, the moment to lift comes later. How
+  early the cue shows, and whether it is on time, is the car's pit wall.
+- **A light assist:** near the edge of the road the car is eased back towards it (more firmly for a
+  thumb than for a key). It cannot hold a car that is going too fast for the corner.
 - The screen shows speed, lap, position and the gap to the next car, and a map of the circuit with
-  every car on it. Nothing scrolls, zooms or selects while driving.
+  every car on it. Nothing scrolls, zooms or selects while driving. Camera shake, the spin and the
+  red flash of a crash are left out where the device asks for reduced motion. There is no sound.
+- **The waiting screen shows the controls for the device in hand**: the arrow keys drawn for a
+  keyboard, the thumb pads for a touch screen. **Practise while you wait** is a lap alone.
+
+**The car on screen** is one drawing, made in code (`public/js/f1car.js`, no image files): a
+top-down modern Formula 1 car with a long narrow nose, a front wing with endplates, four exposed
+wheels, sidepods narrowing to the rear, a cockpit with a halo and a helmet, an engine cover and a
+rear wing. The team's colour is the livery and its initial is on the nose. It is the car on the
+driver's screen (front wheels turning with the steering, the rear light lit under braking), on the
+projector's circuit and ladder, on the grid, the hub, the podium and the readouts. It is no real
+team's car. (The wind tunnel at the CFD table keeps its side view.)
 
 **The race.** The host taps **Start race** (or the projector's Start race with the race password).
 Eight seconds later, after five red lights, it is lights out. A car held by an FIA start penalty
 waits its seconds. The projector shows the circuit from above with every car moving live in its
-team colour (a white ring means a driver is at the wheel), the lights, and a timing tower: position,
-team, driver or autopilot, the car's four bars, lap and gap.
+team colour (a white ring means a driver is at the wheel), each with its name on a plate that is
+kept clear of the other plates, the lights, and a timing tower: position, team, driver or autopilot,
+the car's four bars, lap and gap. A car that has crashed turns on the spot and smokes, and its line
+in the tower says **CRASH** until it is back on the track.
 
 - **No driver, no problem:** a car with no driver at lights out is driven by the autopilot, which
-  brakes a little early and never uses all of a corner's speed: competent, and beatable. A driver
-  whose reports stop for three seconds is taken over by the autopilot from where the car was.
+  steers part of the racing line, brakes a little early and never uses all of a corner's speed:
+  competent, and beatable. It never leaves the road. A driver whose reports stop for three seconds
+  (in the middle of a crash, too) is taken over by the autopilot from where the car was.
 - **The finish:** when the first car has completed three laps, the others have 20 seconds to
   finish; then the race is classified, by finishing time and then by distance covered.
 
 **How the live race works.** Each driver's browser simulates its own car with the shared physics
-(`public/js/physics.js`: one pure module, a fixed 1/60 s step, deterministic) and reports its
-distance and speed four times a second; the answer to a report is the live race, so a driver needs
-no second request. The projector and spectators read the same small snapshot a few times a second
+(`public/js/physics.js`: one pure module, a fixed 1/60 s step, deterministic; the car is placed in
+track coordinates, its distance along the centreline, its position across the road and its heading
+relative to the road) and reports its distance, its speed, where it is across the road and whether
+it has crashed four times a second; the answer to a report is the live race, so a driver needs no
+second request. The projector and spectators read the same small snapshot a few times a second
 and glide the cars between readings. None of this touches the saved game or its version: only the
 grid, the start and the final classification are saved. The server keeps the official clock and
 checks every report: the seat's token, a car on the grid, forward progress, and a ceiling on how far
-that car could possibly have got (its autopilot run played 10% faster, plus 25 m). Because every
+that car could possibly have got (its autopilot run played 10% faster, plus 25 m; a perfect drive
+is about 6% faster). The position across the road and the crash are bounded and optional: the
+server referees progress, not contact, and a crash costs only the driver who reports it. Because every
 car's autopilot run follows from its saved grid entry alone, the race still classifies correctly if
 the server loses its live snapshot mid-race (a restart, or a cloud host putting the game to sleep).
 
@@ -807,7 +853,8 @@ service and the tunnel above keep working as they are.
 | "Your car is on the grid" | The team has entered the race: its car is locked. Only the host's **Clear the race** releases the grid. |
 | "The race has run: decisions are locked" | The host can **Clear the race** to reopen play. |
 | "Another device is already driving for this team" | One driver per team. The driver can **Give up the seat**, or the host can **Free seat** in the grid panel, before the start. |
-| A car is not moving in the race | Its driver is not holding the screen. Hold anywhere (or Space). If the driver has gone, the autopilot takes the car after three seconds. |
+| A car is not moving in the race | Its driver is not accelerating: **Up** (or Space) on a keyboard, **GO** on a touch screen. If it says **CRASH**, it is back in three seconds; if it says **BARRIER**, steer away and accelerate, or hold Down (BRAKE) to back out. If the driver has gone, the autopilot takes the car after three seconds. |
+| No thumb pads on a phone | They appear on a touch screen, at the first touch. On a laptop the arrow keys drive. |
 | The driver's car jumps ahead after the phone was locked | The page was asleep: the autopilot drove the gap, as the server's did. |
 | "Wrong PIN" / "Host PIN required" | The field wants the host PIN. Whoever installed Podium has it (section 3); it is not shown on any screen. |
 | The budget level will not change | A dial is already locked somewhere. **Restart the experience** returns to Standard and reopens the choice. |
@@ -838,10 +885,12 @@ public/js/station.js     the team's screen: choose or add a team, the hub, the t
 public/js/briefs.js, briefview.js   the four hints (situation, wants, rules, decisions, provider, words to know)
 public/js/session.js     the phase (open, play, paused, ended, race, readout) and the countdown: the single source
 public/js/car.js         the car: one attribute per table, from its result and any upgrade
-public/js/track.js       the circuit: cota.js's centreline as equally spaced points with a bend at each
-public/js/physics.js     the race's physics: one pure fixed-step simulation (the driver, the autopilot, the server's checks, the tests)
+public/js/track.js       the circuit: cota.js's centreline as a road with a width (tarmac, kerb, run-off, barrier), and the racing line
+public/js/line.js        the racing line as data (track.js works it out; a test checks the two agree)
+public/js/physics.js     the race's physics: one pure fixed-step simulation of a steered car (the driver, the autopilot, the server's checks, the tests)
+public/js/f1car.js       the car, seen from above: one drawing in code for the canvas and for SVG
 public/js/raceday.js     the grid, the official view of each car, the checks on a driver's reports, the classification
-public/js/drive.js       the driver's page: one control, the canvas, the braking cue, the reports
+public/js/drive.js       the driver's page: the keys and the thumb pads, the canvas, the braking cue, crashes, the reports
 public/js/carview.js     the car's four attributes as bars (hub, driver, projector, readout)
 public/js/qr.js          a small QR code encoder for the driver's address (byte mode, level L, versions 1–5)
 public/js/linkwords.js   the words for the link to a main host: one wording for the pill on every screen and the launcher window
@@ -902,8 +951,8 @@ address to listen on and `TRUST_PROXY` names the proxy whose header gives the cl
 | `POST /api/host/seat` | `{team}`: the host frees a seat before lights out. |
 | `POST /api/host/race` | Start the race on the host PIN. Ends play, enters every team, saves the grid; lights out is 8 seconds later. |
 | `POST /api/race/run` | Start the race from the projector: `{password}`, where `password` is the race password. |
-| `GET /api/race/live` | The live race: `{ now, on, done, startsAt, cars: [{ id, d, v, f, m }] }` (distance, speed, finishing time, `d`river or `a`utopilot). Never saved, never moves `version`. |
-| `POST /api/race/report` | No PIN; the seat's token. `{team, token, d, v, ft?}`: the driver's distance and speed, and the finishing time once finished. Answers the live race. `403` without the seat, `422` for a report the car could not have made, `409` when no race is running. |
+| `GET /api/race/live` | The live race: `{ now, on, done, startsAt, cars: [{ id, d, v, f, m, l?, x? }] }` (distance, speed, finishing time, `d`river or `a`utopilot; for a driven car `l`, metres across the road, and `x: 1` while it is crashed). Never saved, never moves `version`. |
+| `POST /api/race/report` | No PIN; the seat's token. `{team, token, d, v, ft?, l?, x?}`: the driver's distance and speed, the finishing time once finished, and optionally where the car is across the road (within the barriers) and whether it has crashed (0 or 1). Answers the live race. `403` without the seat, `422` for a report the car could not have made, `409` when no race is running. A page that sends only `d` and `v` still races. |
 | `POST /api/host/readout`, `POST /api/host/unrace` | Show the readouts (once the race is classified); clear the race, release the grid and reopen play with no timer. |
 | `POST /api/host/team` | `{team, action: rename \| remove, name?}`. Refused once the race has run. |
 | `POST /api/host/budget` | `{budget: tight \| standard \| generous}`. Refused once any dial is locked. |
@@ -936,13 +985,21 @@ The suites (`node:test`, no dependencies) cover:
   it at 40), at least two in-zone answers per table inside the caps, the standard setup out of the
   zone everywhere, the budget level moving the cap lines, finished tables and upgrades in the team
   total, the closest better setup, and What we learned.
-- **Race** (no browser, no server): the circuit; the physics (a fixed step, deterministic, a lap
-  completes, three laps in 90–120 s); each attribute alone helping and a breach hurting; the best
-  possible car 6–8% faster than the standard car on autopilot (printed as `[race]` lines);
-  overspeeding a corner costing time; the braking cue and the pit wall; the car's attributes from
-  every table result; the grid; the official view of a car (autopilot, driver, a driver who drops);
-  the checks on a driver's reports; the end of the race, the classification, the podium, the readout
-  and a full grid of ten cars.
+- **Race** (no browser, no server): the circuit as a road with a width, and the racing line (kept
+  as data, checked against the function that works it out); the physics (a fixed step, the same
+  hands giving the same race to the last digit, a lap completes, three laps in 90–120 s); steering
+  moving the car across the road and no steering following it; the racing line faster than the
+  middle; the kerb and the run-off strip slowing the car, and the assist easing it back from the
+  edge; a car too fast for a corner sliding to the outside; a fast barrier hit being a crash and a
+  slow one not, the crash's cost, the car put back on the tarmac, a damaged front wing, reverse
+  from a standstill, and a driver who never lifts still finishing; each attribute alone helping
+  and a breach hurting; the best possible car 6–8% faster than the standard car on autopilot, a
+  car driven on the keys a few per cent faster than its own autopilot, one with no steering slower
+  and a clumsy one losing to it (printed as `[race]` lines); the braking cue, the racing line and
+  the pit wall; the car's attributes from every table result; the grid; the official view of a car
+  (autopilot, driver, a driver who drops); the checks on a driver's reports, with and without the
+  lateral position and the crash flag; the end of the race, the classification, the podium, the
+  readout and a full grid of ten cars.
 - **Server:** a new game open with no host action, teams adding themselves (name checks, duplicates,
   the 10-team limit, the per-address limit), the timer (start, pause, resume, add, reset, expiry), the
   host PIN on every host and SA route and in no response, choices with no brief step, one-tap locks,
@@ -996,6 +1053,11 @@ The suites (`node:test`, no dependencies) cover:
   `CF-Connecting-IP` through the adapter, the Worker's configuration (one SQLite Durable Object,
   assets from `public/` only, no PIN), the deploy scripts, that importing the server starts
   nothing, and a short autopilot race through the adapter, classified the same after an eviction.
+- **Driving in a browser** (headless Chrome): at a keyboard's size, real key events (Up, Left,
+  Right, Down, reverse, W A S D and Space) moving the car along and across the road with the page
+  never scrolling, then a barrier crash at speed and the recovery; at a phone's size, two thumbs
+  at once on the steering pad and GO, the thumb slid from GO to BRAKE, a touch anywhere else, in
+  portrait and in landscape, with nothing scrolling or zooming.
 - **Browser** (headless Chrome, skipped if Chrome is not installed): from an empty game with no host
   action, a team adds itself on a table iPad, sees the mission card with nothing selected and nothing
   marked, opens and closes the hint without the page moving, locks three dials (the page holds still

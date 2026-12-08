@@ -234,8 +234,10 @@ export const INSTRUCTIONS = {
     title: "Drivers",
     steps: [
       "One driver per team. Open Drive from your team hub, or on a phone scan the QR code on the hub or the projector (or type the address shown there) and tap your team, then Take the wheel. The first device to take the seat holds it.",
-      "One control: hold anywhere on the screen (or hold Space) to accelerate, release to brake. The car steers itself.",
-      "Every corner has a speed, set by your car's aero grip. Arrive too fast and the car runs wide and loses time. When the pit wall says LIFT, let go: the red band on the road is where to brake.",
+      "On a keyboard: Up accelerates, Down brakes (and backs the car up from a standstill), Left and Right steer. W, A, S and D do the same, and Space accelerates.",
+      "On a phone or an iPad: slide your left thumb on the steering pad, and hold GO with your right; slide down to BRAKE. With one hand, GO alone gets you round: the car follows the road by itself.",
+      "Every corner has a speed, set by your car's aero grip. When the pit wall says LIFT, lift off: the car brakes for you. The green line on the road is the fast way round: out wide, in to the corner, out wide again.",
+      "Too fast and the car slides wide, over the kerb and into the barrier. A crash costs about four seconds, then you are back on the track; a very fast one damages the front wing. Nobody is out of the race.",
       "Practise while you wait. The race is three laps from five red lights: the grid is the ladder, so most seconds found starts on pole.",
       "If nobody drives a car, or a driver's connection drops, the autopilot drives it at the pace the car deserves.",
     ],
@@ -265,7 +267,7 @@ export const INSTRUCTIONS = {
     title: "Projector",
     steps: [
       "Shows the lap-time ladder as teams add themselves: a car moves right the moment its team finishes a table, and the ticker shows the latest results. The grid panel shows who has entered and the address drivers type on a phone.",
-      "Start race needs the race password, which is the host PIN. Five red lights, then every car moves live on the circuit with the timing tower beside it.",
+      "Start race needs the race password, which is the host PIN. Five red lights, then every car moves live on the circuit with the timing tower beside it. A car that crashes smokes and its line in the tower says CRASH until it is back.",
       "After the flag: the podium, then readouts cycle through every team and What we learned; tap one to hold it on screen.",
     ],
   },

@@ -135,6 +135,10 @@ test("the driver's page: arrow keys and thumb pads, no scrolling or zooming, the
   assert.ok(!/\.(png|jpg|jpeg|gif|webp|svg)["'`]/.test(car) && !/<img|new Image/.test(car), "drawn in code: no image files")
   assert.ok(!/ferrari|mercedes|red bull|mclaren|williams|alpine|aston|haas|sauber|audi|cadillac/i.test(car + read("public/js/raceday.js")), "no real team is named")
   for (const file of ["drive.js", "raceview.js", "station.js", "podium.js", "readoutview.js", "host.js"]) assert.match(read(`public/js/${file}`), /from "(\/js|\.)\/f1car\.js"/, `${file} draws the same car`)
+  /* The README says how to drive, in the quick start and in the race's own section. */
+  const readme = read("README.md")
+  assert.match(readme.slice(0, readme.indexOf("## What Podium is")), /arrow keys on a laptop or two thumbs on a phone/, "the quick start says how to drive")
+  for (const w of ["**Up** accelerates", "**Down** brakes", "**Left** and **Right** steer", "**W A S D**", "racing line", "run-off strip", "barrier", "**Nobody\n  retires:**", "front wing", "public/js/f1car.js"]) assert.ok(readme.includes(w), `the README lacks "${w}"`)
   assert.ok(!/CAR_PATH/.test(read("public/js/raceview.js")), "the projector no longer uses the old side view")
 })
 
@@ -166,7 +170,7 @@ test("the landing page puts the four tables first with four short how-to lines; 
   /* The instructions describe the new flow for every role. */
   const ui = read("public/js/ui.js")
   for (const w of ["mission card", "Each choice locks the moment you tap it", "Next table", "upgrade worth 1–2%", "Add upgrade", "progress grid", "ticker", "What we learned",
-    "Enter the race", "Take the wheel", "hold anywhere on the screen (or hold Space) to accelerate, release to brake", "autopilot", "Start race", "Free seat", "five red lights", "timing tower"]) assert.ok(ui.includes(w), `the instructions lack "${w}"`)
+    "Enter the race", "Take the wheel", "Up accelerates, Down brakes", "Left and Right steer", "steering pad", "hold GO", "slide down to BRAKE", "the car brakes for you", "A crash costs about four seconds", "Nobody is out of the race", "autopilot", "Start race", "Free seat", "five red lights", "timing tower"]) assert.ok(ui.includes(w), `the instructions lack "${w}"`)
 })
 
 test("every scene label is 8 words or fewer, names its dial and quotes the seconds that dial found", () => {
