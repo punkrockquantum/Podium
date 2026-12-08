@@ -12,7 +12,8 @@ import { miniBars } from "/js/carview.js"
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { briefView } from "/js/briefview.js"
 import { raceTime } from "/js/report.js"
-import { el, clock, post, login, logout, session, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, button, teamChip, WORDS, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
+import { linkWords } from "/js/linkwords.js"
+import { el, clock, post, login, logout, session, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, button, teamChip, WORDS, patchSlot, replaceKeepingScroll, setText, mainHostOf } from "/js/ui.js"
 
 installErrorLogging("host")
 
@@ -287,6 +288,39 @@ function renderProgress(s) {
     el("div", { class: "table-scroll", id: "progressGrid" }, el("table", { class: "grid progress" }, el("thead", {}, head), el("tbody", {}, body))))
 }
 
+/* ------------------------------------------------------------ linked games: this computer and the main host */
+
+/**
+ * Where this computer's results go. Not linked: a field for the main host's address (unless
+ * MAIN_HOST or main-host.txt already names it). Linked: how the link is doing, and the way to the
+ * main host, where the event is run from: the timer, the teams, the budget, the race and restart
+ * are not offered here, so two computers can never pull the game in different directions.
+ */
+function renderLink() {
+  const link = state.link
+  const words = linkWords(link)
+  const input = el("input", { type: "text", id: "mainHostInput", inputmode: "url", maxlength: 200, placeholder: "https://podium.example.workers.dev", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", "aria-label": "Main host address", value: link.host && link.editable ? link.host : "" })
+  const set = (host, done) => act("/api/host/link", { host }, done)
+  const save = () => (input.value.trim() ? set(input.value, "Linking to the main host") : toast("Type the main host's address first"))
+  input.addEventListener("keydown", (e) => e.key === "Enter" && save())
+  const status = el("p", { class: "link-status", id: "linkStatus" }, el("i", {}), words.text)
+  if (!link.host) {
+    return el("div", { class: "panel wide link-panel", id: "linkPanel", "data-tone": words.tone }, el("h2", {}, "Main host"), status,
+      el("p", { class: "small muted" }, "Several computers, one event? Run the game on each, and link each one to the main host: everything teams do here then goes there, and the main host's game comes here. Type the main host's address (the organiser has it). With no address, this computer runs its own game."),
+      link.problem ? el("p", { class: "form-error", id: "linkProblem" }, `The address could not be used (${link.problem}).`) : null,
+      el("div", { class: "row" }, input, el("button", { class: "btn primary", id: "linkSave", onclick: save }, "Link this computer")))
+  }
+  return el("div", { class: "panel wide link-panel", id: "linkPanel", "data-tone": words.tone }, el("h2", {}, "Main host"), status,
+    el("p", { class: "small", id: "linkMore" }, words.more),
+    el("p", { id: "linkRunFrom" }, el("b", {}, "The event is run from the main host: "), "the timer, the teams, the budget level, the race and Restart are there, not on this computer. Upgrades can still be added here; they are sent to the main host."),
+    el("div", { class: "main-host-links" },
+      el("a", { class: "btn primary link-btn", id: "mainHostControls", href: `${link.host}/host.html`, target: "_blank", rel: "noopener" }, "Open the main host's Host controls"),
+      el("a", { class: "btn link-btn", id: "mainHostProjector", href: `${link.host}/race.html`, target: "_blank", rel: "noopener" }, "Open its Projector")),
+    link.editable
+      ? el("div", { class: "row", style: "margin-top:12px" }, input, button("Change", save, { small: true }), el("button", { class: "btn danger small-btn", id: "linkClear", onclick: async () => (await confirmDialog("Unlink this computer? It keeps the game it has and runs it on its own; nothing more is sent to the main host.", "Unlink")) && set("", "Not linked: results stay on this computer") }, "Unlink"))
+      : el("p", { class: "small muted", id: "linkFixed" }, `The address ${link.host} is set by ${link.source} on this computer.`))
+}
+
 function renderLinks() {
   return panel("", el("h2", {}, "Table iPads"),
     el("div", { style: "display:grid;gap:6px" }, C.STATIONS.filter((s) => state.settings.stations.includes(s.id)).map((s) => el("a", { href: `/station.html?station=${s.id}`, target: "_blank" }, `${s.name}: ${location.origin}/station.html?station=${s.id}`))))
@@ -294,12 +328,14 @@ function renderLinks() {
 
 function toolbar() {
   return panel("row wide", instructionsButton("host"),
-    el("button", { class: "btn danger small-btn", id: "restartExperience", onclick: restartExperience }, "Restart the experience"),
+    mainHostOf(state) ? null : el("button", { class: "btn danger small-btn", id: "restartExperience", onclick: restartExperience }, "Restart the experience"),
     button("Log out", () => { logout(); render(true) }, { small: true }),
     el("span", { class: "muted small" }, `${state.teams.length} team${state.teams.length === 1 ? "" : "s"}`))
 }
 
-const CONTROL_SLOTS = ["toolbarSlot", "timerSlot", "raceSlot", "progressSlot", "teamsSlot", "budgetSlot", "linksSlot"]
+const CONTROL_SLOTS = ["toolbarSlot", "linkSlot", "timerSlot", "raceSlot", "progressSlot", "teamsSlot", "budgetSlot", "linksSlot"]
+/** On a linked computer these are run from the main host: their panels are not shown here. */
+const MAIN_HOST_SLOTS = ["timerSlot", "raceSlot", "teamsSlot", "budgetSlot"]
 
 /** The host controls: one slot per panel, each rebuilt only when what it shows changes. Nothing here needs setting up first. */
 function renderControl(force) {
@@ -309,12 +345,18 @@ function renderControl(force) {
     replaceKeepingScroll(app, el("div", { class: "host-grid", id: "hostControls" }, CONTROL_SLOTS.map((id) => el("div", { id, class: "slot" }))))
   }
   const teamNames = s.teams.map((t) => [t.id, t.name, t.color])
-  slot("toolbarSlot", [s.teams.length], toolbar)
-  slot("timerSlot", [phaseOf(s)], renderTimer)
-  slot("raceSlot", [phaseOf(s), s.race?.startsAt, s.race ? null : standings(s).map((row) => [row.team.id, row.team.name, row.position, row.seconds, row.done, Boolean(row.team.entered), Boolean(s.seats?.[row.team.id]), Object.values(row.tables).map((t) => t.upgrade?.id)])], renderRace)
+  const linked = Boolean(mainHostOf(s))
+  const words = linkWords(s.link)
+  slot("toolbarSlot", [s.teams.length, linked], toolbar)
+  slot("linkSlot", [Boolean(s.link), s.link?.host, s.link?.editable, s.link?.problem, words?.tone, words?.text, words?.more], () => (s.link ? renderLink() : null))
+  for (const id of MAIN_HOST_SLOTS) document.getElementById(id).classList.toggle("hidden", linked)
+  if (!linked) {
+    slot("timerSlot", [phaseOf(s)], renderTimer)
+    slot("raceSlot", [phaseOf(s), s.race?.startsAt, s.race ? null : standings(s).map((row) => [row.team.id, row.team.name, row.position, row.seconds, row.done, Boolean(row.team.entered), Boolean(s.seats?.[row.team.id]), Object.values(row.tables).map((t) => t.upgrade?.id)])], renderRace)
+    slot("teamsSlot", [teamNames, Boolean(s.race)], renderTeams)
+    slot("budgetSlot", [s.settings.budget, budgetFixed(s)], renderBudget)
+  }
   slot("progressSlot", [standings(s).map((row) => [row.team.id, row.team.name, row.position, row.seconds, ...Object.values(row.tables).map(cellKey)]), s.settings.budget, Boolean(s.race)], () => renderProgress(s))
-  slot("teamsSlot", [teamNames, Boolean(s.race)], renderTeams)
-  slot("budgetSlot", [s.settings.budget, budgetFixed(s)], renderBudget)
   slot("linksSlot", [s.settings.stations], renderLinks)
 }
 

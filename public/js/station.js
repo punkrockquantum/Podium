@@ -12,7 +12,7 @@ import { lockedDials, tableResult, standings, betterSetup, millions } from "/js/
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
-import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, qrImage, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText } from "/js/ui.js"
+import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, qrImage, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
 
 installErrorLogging("table")
 
@@ -49,6 +49,8 @@ function start() {
   let offset = 0
   /** The team this device plays as: remembered per browser tab, for this game only. */
   let teamId = ""
+  /** The game this page last saw. A different one (a restart; on a linked computer, the main host's restart) starts again at Choose your team. */
+  let game = ""
   let remembered = null
   try { remembered = JSON.parse(sessionStorage.getItem(KEY) || "null") } catch { remembered = null }
   /** The table on screen, or null for the team hub. A table iPad opens on its own table. */
@@ -77,8 +79,16 @@ function start() {
       return
     }
     if (remembered) {
-      if (remembered.game === state.id && state.teams.some((t) => t.id === remembered.team)) teamId = remembered.team
+      if (remembered.game === state.id) teamId = remembered.team
       remembered = null
+    }
+    if (game && game !== state.id) forgetTeam()
+    game = state.id
+    /* On a linked computer a team made here can turn out to be another computer's team (the same name): follow it to that team's id. */
+    const moved = state.link?.moved?.[teamId]
+    if (moved) {
+      teamId = moved
+      sessionStorage.setItem(KEY, JSON.stringify({ game: state.id, team: moved }))
     }
     render()
   })
@@ -303,7 +313,13 @@ function start() {
     }
   }
 
-  const driveLink = (team, label, id = "driveBtn") => el("a", { class: "btn primary big-btn link-btn", id, href: `/drive.html?team=${encodeURIComponent(team.id)}` }, label)
+  /** Where this team's car is driven: on this server, or, on a linked computer, on the main host, where the race is run. */
+  const driveUrl = (team) => `${mainHostOf(state) || location.origin}/drive.html?team=${encodeURIComponent(team.id)}`
+  const driveHost = () => hostLabel(mainHostOf(state)) || location.host
+  /** On a linked computer that cannot reach the main host, Drive would open a page that does not load: say so, and point to a phone. */
+  const driveLink = (team, label, id = "driveBtn") => (mainHostOf(state) && !mainHostUp(state)
+    ? el("p", { class: "state-banner info", id: "driveElsewhere", role: "status" }, "The race is run on the main host, and this computer cannot reach it right now. Drive on a phone instead: scan the code below, or open the address beside it.")
+    : el("a", { class: "btn primary big-btn link-btn", id, href: driveUrl(team) }, label))
 
   /** The race on the hub: the car the tables have built so far, Enter the race, then On the grid and Drive. */
   function hubRace(team, s) {
@@ -317,8 +333,8 @@ function start() {
       carBars(car),
       el("div", { class: "actions" }, driveLink(team, WORDS.drive)),
       el("div", { class: "drive-phone" },
-        qrImage(`${location.origin}/drive.html?team=${encodeURIComponent(team.id)}`, "QR code: drive this car on a phone"),
-        el("p", { class: "drive-address", id: "driveAddress" }, "Or drive on a phone: scan this, or open ", el("b", {}, `${location.host}/drive.html`), " and tap your team.")))
+        qrImage(driveUrl(team), "QR code: drive this car on a phone"),
+        el("p", { class: "drive-address", id: "driveAddress" }, "Or drive on a phone: scan this, or open ", el("b", {}, `${driveHost()}/drive.html`), " and tap your team.")))
     if (!s.done) return null
     return el("div", { class: "hub-race", id: "enterRace" },
       el("h3", {}, "Your car so far"),
@@ -347,7 +363,7 @@ function start() {
       const st = C.byId(C.STATIONS, next.station)
       return el("button", { class: "btn primary big-btn", id: "hubNextBtn", "data-station": st.id, onclick: () => show(st.id) }, next.locked ? `Carry on at ${st.name} (${next.locked} of ${next.of} locked)` : `${s.done ? "Next" : "Start"}: ${st.name}`)
     })
-    patchSlot(document.getElementById("hubRace"), JSON.stringify([tables.map(tileKey), Boolean(team.entered), Boolean(state.seats?.[team.id]), raced, finished, s.done]), () => hubRace(team, s))
+    patchSlot(document.getElementById("hubRace"), JSON.stringify([tables.map(tileKey), Boolean(team.entered), Boolean(state.seats?.[team.id]), raced, finished, s.done, mainHostOf(state), mainHostUp(state)]), () => hubRace(team, s))
     patchSlot(document.getElementById("hubTiles"), JSON.stringify(tables.map(tileKey)), () => tables.map((t) => {
       const st = C.byId(C.STATIONS, t.station)
       return el("button", { class: `hub-tile${t.finished ? " done" : ""}`, "data-station": st.id, style: `--c:${st.color}`, onclick: () => show(st.id) },

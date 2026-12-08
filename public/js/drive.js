@@ -14,7 +14,7 @@ import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
 import { runningOrder, LIGHTS } from "/js/raceday.js"
 import { raceTime } from "/js/report.js"
-import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, button, patchSlot, setText, WORDS } from "/js/ui.js"
+import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, button, patchSlot, setText, qrImage, WORDS, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
 
 installErrorLogging("driver")
 
@@ -47,6 +47,9 @@ let practising = false
 let snap = null
 let lastSend = 0
 let refused = 0
+/** When the game last answered this page during the race: a driver whose connection drops is told so. */
+let lastAnswer = Date.now()
+const LOST_MS = 2500
 /** Where each car was last drawn, so cars glide between snapshots. */
 const shown = new Map()
 
@@ -400,6 +403,7 @@ async function exchange(now) {
     }
     const data = await res.json()
     if (data && Number.isFinite(data.now)) {
+      lastAnswer = Date.now()
       offset = data.now - Date.now()
       if (data.cars) snap = { now: data.now, t: (data.now - data.startsAt) / 1000, cars: data.cars }
       if (data.done) watcher.refresh()
@@ -439,14 +443,15 @@ function frame() {
         showHud(draw(now), 0)
         hud.lights.classList.add("hidden")
         setText(hud.driveNote, "Practice: hold to accelerate, release to brake. The race starts when the host says so.")
-      } else if (state.race && !state.race.result) {
+      } else if (state.race && !state.race.result && !mainHostOf(state)) {
         const t = raceT()
         if (driving()) advance(t)
         exchange(Date.now())
         showLights(t)
         showHud(draw(now), t)
         const g = entry()
-        setText(hud.driveNote, !g ? "This team is not on the grid." : t < 0 ? (driving() ? "Lights out and away we go: hold when the five red lights go out." : "Watching: the autopilot or another device drives this car.")
+        const lost = Date.now() - lastAnswer > LOST_MS && t > -6
+        setText(hud.driveNote, !g ? "This team is not on the grid." : lost ? "No answer from the game: check this device's connection. The autopilot has your car until it is back." : t < 0 ? (driving() ? "Lights out and away we go: hold when the five red lights go out." : "Watching: the autopilot or another device drives this car.")
           : mine?.finished ? "Finished! Waiting for the others." : driving() ? (t < g.hold ? `FIA start penalty: held for ${g.hold.toFixed(1)} s` : refused >= 5 ? "Out of step with the race clock: the autopilot has the car." : "") : "Watching")
       }
     }
@@ -459,8 +464,34 @@ requestAnimationFrame(frame)
 
 /* ------------------------------------------------------------ render */
 
+/**
+ * On a linked computer the race is run on the main host, so driving happens there: this page
+ * says so and gives the way, and never shows a seat it could not keep.
+ */
+function renderElsewhere() {
+  const host = mainHostOf(state)
+  const up = mainHostUp(state)
+  const url = `${host}/drive.html${team() ? `?team=${encodeURIComponent(teamId)}` : ""}`
+  view.classList.add("hidden")
+  app.classList.remove("hidden")
+  document.body.classList.remove("driving")
+  if (shape !== "elsewhere") {
+    shape = "elsewhere"
+    app.replaceChildren(el("div", { class: "workspace-single" }, el("div", { class: "panel elsewhere", id: "driveElsewherePage" }, el("div", { id: "elsewhereSlot" }))))
+  }
+  patchSlot(document.getElementById("elsewhereSlot"), JSON.stringify([url, up]), () => [
+    el("h2", {}, "Drive on the main host"),
+    el("p", {}, "This computer is linked to a main host, and the race is run there. Your car is driven from the main host's page."),
+    up ? el("a", { class: "btn primary big-btn link-btn", id: "driveOnMain", href: url }, WORDS.drive)
+      : el("p", { class: "state-banner info", id: "driveUnreachable", role: "status" }, "This computer cannot reach the main host right now, so it cannot drive. Use a phone: scan this code, or type the address under it."),
+    qrImage(url, "QR code: drive on the main host"),
+    el("p", { class: "muted" }, `${hostLabel(host)}/drive.html`),
+  ])
+}
+
 function render() {
   if (!state || !gameClock(state)) return
+  if (mainHostOf(state)) return renderElsewhere()
   const t = team()
   setText(document.getElementById("driveTitle"), t ? t.name : "Drive")
   setText(document.getElementById("driveSub"), t ? (token ? "You are the driver" : "Watching") : "One driver per team")

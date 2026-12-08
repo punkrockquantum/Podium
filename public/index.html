@@ -27,6 +27,7 @@
         <li><b>Get your result and the principle</b> at once, in seconds found per lap. Then race.</li>
       </ol>
     </section>
+    <p class="state-banner info hidden" id="mainHostNote" role="status"></p>
     <nav class="home-links" aria-label="Run the room">
       <a href="/race.html" id="projectorLink">Projector</a>
       <a href="/station.html" id="hubLink">Team hub</a>
@@ -39,8 +40,19 @@
   </script>
   <script type="module">
     import { STATIONS } from "/js/catalog.js"
-    import { el, openInstructions, installErrorLogging } from "/js/ui.js"
+    import { el, openInstructions, installErrorLogging, watchState, mainHostOf, hostLabel } from "/js/ui.js"
     installErrorLogging("home")
+    /* The link indicator in the corner; and on a linked computer, where the event is run from. */
+    const note = document.getElementById("mainHostNote")
+    watchState((state) => {
+      const host = mainHostOf(state)
+      note.classList.toggle("hidden", !host)
+      if (host && note.dataset.host !== host) {
+        note.dataset.host = host
+        note.replaceChildren("This computer is linked to a main host. Teams play here; the event is run from the main host: ",
+          el("a", { href: `${host}/host.html`, id: "mainHostControls" }, "its Host controls"), " and ", el("a", { href: `${host}/race.html`, id: "mainHostProjector" }, "its Projector"), ` (${hostLabel(host)}).`)
+      }
+    })
     for (const b of document.querySelectorAll("[data-role]")) b.addEventListener("click", () => openInstructions(b.dataset.role))
     const box = document.getElementById("stations")
     for (const s of STATIONS) box.append(el("a", { class: "tile", href: `/station.html?station=${s.id}`, style: `--c:${s.color}`, "data-station": s.id }, el("b", {}, s.name), el("span", {}, s.problem)))

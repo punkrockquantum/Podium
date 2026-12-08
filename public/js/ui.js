@@ -1,5 +1,6 @@
 /** Small DOM, format and API helpers shared by every screen. */
 import { qrMatrix, qrPath } from "./qr.js"
+import { linkWords, hostLabel } from "./linkwords.js"
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -116,6 +117,7 @@ export function watchState(onState, intervalMs = 1000) {
         quietSince = Date.now()
       }
       document.body.classList.remove("offline")
+      showLink(last?.link, data.now)
     } catch {
       document.body.classList.add("offline")
     }
@@ -155,6 +157,47 @@ export function watchState(onState, intervalMs = 1000) {
   }
 }
 
+/* ------------------------------------------------------------ linked games: where this computer's results go */
+
+/** How long a note about a change the main host did not take stays on screen. */
+const NOTE_MS = 3 * 60_000
+const dismissed = new Set()
+
+/**
+ * The link indicator: one small pill fixed in a corner of every screen of a computer that can be
+ * linked to a main host, saying where its results go; tap it for a sentence more. Above it, for a
+ * few minutes, anything the main host did not take from this computer. Both sit outside the page's
+ * flow and are patched in place, so they never move the page or its scroll position. A game that
+ * cannot be linked (a cloud host) shows neither.
+ */
+export function showLink(link, now = Date.now()) {
+  const words = linkWords(link)
+  let badge = document.getElementById("linkBadge")
+  if (!words) {
+    badge?.remove()
+    document.getElementById("linkNotes")?.remove()
+    return
+  }
+  if (!badge) {
+    badge = el("button", { id: "linkBadge", class: "link-badge", type: "button", "aria-live": "polite", onclick: () => badge.classList.toggle("open") }, el("i", {}), el("span", { class: "link-text" }), el("small", { class: "link-more" }))
+    document.body.append(el("div", { id: "linkNotes", class: "link-notes", role: "status" }), badge)
+    document.body.classList.add("has-link")
+  }
+  if (badge.dataset.tone !== words.tone) badge.dataset.tone = words.tone
+  setText(badge.children[1], words.text)
+  setText(badge.children[2], words.more)
+  const notes = (link.notes || []).filter((n) => now - n.at < NOTE_MS && !dismissed.has(n.at)).slice(0, 3)
+  patchSlot(document.getElementById("linkNotes"), JSON.stringify(notes.map((n) => n.at)), () => notes.map((n) => el("div", { class: "link-note", "data-team": n.team },
+    el("span", {}, n.name && !n.text.startsWith(n.name) ? `${n.name}: ${n.text}` : n.text),
+    el("button", { class: "link-note-close", type: "button", "aria-label": "Dismiss", onclick: () => { dismissed.add(n.at); showLink(link, now) } }, "\u00d7"))))
+}
+
+/** The main host a linked computer's screens point to for the race and the event, or "" when this game is not linked. */
+export const mainHostOf = (state) => state?.link?.host || ""
+/** True when this computer is linked and the main host is answering it. */
+export const mainHostUp = (state) => Boolean(state?.link?.host) && state.link.status === "ok"
+export { hostLabel }
+
 /** The game clock, or null when the state is missing or from an older server: callers show "Reconnecting". */
 export function gameClock(state) {
   const c = state?.clock
@@ -184,6 +227,7 @@ export const INSTRUCTIONS = {
       "In the zone? Make your case to your Solutions Architect in person: a strong argument can earn one upgrade worth 1–2%.",
       "Each table builds one part of your car: CFD is aero grip, Datacenter & Power is power, OEMs is consistency, Connectivity is the pit wall. A table you do not finish stays on the standard setup; over a cap or breaking an FIA rule costs you that attribute and a start penalty.",
       "When you have done as many tables as you can, tap Enter the race on your hub. That locks your car. One of you then taps Drive to take the wheel, on the iPad or on a phone.",
+      "The pill in the corner says where your results go. Linked to the main host: every table and the big screen see what you do. Main host not reachable: carry on, this computer keeps everything and sends it when the link is back.",
     ],
   },
   driver: {
@@ -214,6 +258,7 @@ export const INSTRUCTIONS = {
       "Watch the progress grid: each team against each table is not started, 1 of 3, 2 of 3 or done with its seconds, FIT and any upgrade. Rename or remove a team to fix a typo. Add upgrade lets you add a Solutions Architect's upgrade at any table.",
       "The grid panel shows who has entered the race and which cars have a driver. Start race whenever the room is ready: any team that has not entered is entered with the car it has, and a car with no driver races on autopilot. Free seat releases a driver's seat before the start.",
       "The race is three laps, about two minutes. Then Show readouts. Clear the race reopens play and releases the grid. Restart the experience empties the game for the next group.",
+      "Several computers, one event: each table's computer can run its own copy of the game, linked to one main host. Everything teams do on a linked computer goes to the main host, and the main host's game comes back to every computer. Run the event (the timer, the teams, the race, restart) from the main host's Host controls and show its Projector. The pill in the corner of every screen says whether that computer is linked, and how many changes are waiting if the main host cannot be reached.",
     ],
   },
   projector: {

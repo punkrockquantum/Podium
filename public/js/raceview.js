@@ -17,7 +17,7 @@ import { runningOrder, LIGHTS, RACE_POINT_MULT } from "/js/raceday.js"
 import { CAR_PATH, CAR_VIEWBOX } from "/js/scene.js"
 import { phaseOf, phaseInfo, phaseRemainingMs, playOpen } from "/js/session.js"
 import { COTA_PATH_D, COTA_VIEWBOX, COTA_TURNS } from "/js/cota.js"
-import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, button, confirmDialog, patchSlot, setText, qrImage, WORDS } from "/js/ui.js"
+import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, button, confirmDialog, patchSlot, setText, qrImage, WORDS, mainHostOf, hostLabel } from "/js/ui.js"
 
 installErrorLogging("race")
 
@@ -75,7 +75,9 @@ function toast(text) {
 function render() {
   if (teamParam) return renderTeamReadout()
   const phase = phaseOf(state)
-  if (phase !== "race" && live) stopLive()
+  if ((phase !== "race" || mainHostOf(state)) && live) stopLive()
+  /* On a linked computer the race is run, and shown live, on the main host: say where. Its result comes back here. */
+  if (phase === "race" && mainHostOf(state)) return renderRaceElsewhere()
   if (phase === "race") return live?.startsAt === state.race.startsAt ? null : startLive()
   if (phase === "finish") return renderResults()
   if (phase === "readout") return renderReadouts()
@@ -176,7 +178,32 @@ function updateTicker() {
     : el("p", { class: "muted small", id: "noResults" }, "Results appear here the moment a team finishes a table.")))
 }
 
+/** On a linked computer: where the race is started and shown, with the way there. */
+function mainHostLinks() {
+  const host = mainHostOf(state)
+  return el("div", { class: "main-host-links" },
+    el("a", { class: "btn primary link-btn", id: "mainHostProjector", href: `${host}/race.html` }, "Open the main host's Projector"),
+    el("a", { class: "btn link-btn", id: "mainHostControls", href: `${host}/host.html` }, "Open its Host controls"))
+}
+
+function renderRaceElsewhere() {
+  const key = `elsewhere-${state.race.startsAt}-${mainHostOf(state)}`
+  if (viewKey === key) return
+  viewKey = key
+  lapBox.textContent = "RACE"
+  sub.dataset.phase = "race"
+  sub.textContent = `The ${C.FINALE.race} is on, on the main host.`
+  app.replaceChildren(el("div", { class: "panel elsewhere", id: "raceElsewhere" },
+    el("h2", {}, "The race is on"),
+    el("p", {}, "This computer is linked to a main host, and the race is run and shown live there. The podium and the readouts appear here when it is classified."),
+    qrImage(`${mainHostOf(state)}/race.html`, "QR code: the race on the main host"),
+    el("p", { class: "muted" }, `${hostLabel(mainHostOf(state))}/race.html`),
+    mainHostLinks()))
+}
+
 function runRacePanel() {
+  if (mainHostOf(state)) return el("div", { class: "panel", id: "runRaceElsewhere" }, el("h3", {}, WORDS.runRace),
+    el("p", { class: "small muted" }, "This computer is linked to a main host: the race is started there, from its Host controls or its Projector."), mainHostLinks())
   const password = el("input", { type: "password", id: "racePassword", placeholder: WORDS.racePassword, autocomplete: "off", maxlength: 64 })
   const go = async () => {
     if (!password.value) return toast(`Enter the ${WORDS.racePassword.toLowerCase()}`)
@@ -196,7 +223,7 @@ function runRacePanel() {
 
 /** Who is on the grid: every team in ladder order with its car, whether it has entered and whether it has a driver, and where drivers go. */
 function updateGrid(rows) {
-  patchSlot(document.getElementById("gridSlot"), JSON.stringify(rows.map((r) => [r.team.id, r.position, Boolean(r.team.entered), Boolean(state.seats?.[r.team.id]), r.seconds, Object.values(r.tables).map((t) => [t.state, t.fit, t.upgrade?.id])])), () => [
+  patchSlot(document.getElementById("gridSlot"), JSON.stringify([mainHostOf(state), rows.map((r) => [r.team.id, r.position, Boolean(r.team.entered), Boolean(state.seats?.[r.team.id]), r.seconds, Object.values(r.tables).map((t) => [t.state, t.fit, t.upgrade?.id])])]), () => [
     el("div", { class: "grid-chips", id: "gridChips" }, rows.map((r) => {
       const seat = Boolean(state.seats?.[r.team.id])
       return el("div", { class: `grid-chip${r.team.entered ? " entered" : ""}`, "data-team": r.team.id, style: `--c:${r.team.color}` },
@@ -204,8 +231,8 @@ function updateGrid(rows) {
         el("span", {}, r.team.entered ? (seat ? "On the grid · driver ready" : "On the grid · no driver yet") : seat ? "Driver ready · not entered yet" : "Still at the tables"))
     })),
     el("div", { class: "drive-phone" },
-      qrImage(`${location.origin}/drive.html`, "QR code: the driver's page"),
-      el("p", { class: "drive-address", id: "driveAddress" }, "Drivers, one per team: scan this with a phone, or open ", el("b", {}, `${location.host}/drive.html`), ", and tap your team. Or tap Drive on your team hub.")),
+      qrImage(`${mainHostOf(state) || location.origin}/drive.html`, "QR code: the driver's page"),
+      el("p", { class: "drive-address", id: "driveAddress" }, "Drivers, one per team: scan this with a phone, or open ", el("b", {}, `${hostLabel(mainHostOf(state)) || location.host}/drive.html`), ", and tap your team. Or tap Drive on your team hub.")),
   ])
 }
 
@@ -214,7 +241,7 @@ function renderWaiting() {
   sub.dataset.phase = info.id
   sub.textContent = info.line
   const rows = standings(state)
-  const skeleton = JSON.stringify(["wait", info.id, state.teams.map((t) => [t.id, t.name, t.color])])
+  const skeleton = JSON.stringify(["wait", info.id, mainHostOf(state), state.teams.map((t) => [t.id, t.name, t.color])])
   if (skeleton === viewKey && ladder && document.getElementById("lapLadder")) {
     updateLadder(rows)
     updateGrid(rows)
