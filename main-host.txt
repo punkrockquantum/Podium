@@ -1,0 +1,3 @@
+# The main host this game is linked to (README, "Run it on the day"). One address on one line, for example:
+#   https://podium.example.workers.dev
+# Leave this file without an address to play on this computer only. Lines starting with # are ignored.

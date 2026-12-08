@@ -22,7 +22,7 @@ Three steps, about five minutes, on a Mac or a Windows laptop. No account is nee
 
 **During the event**
 
-- **The window** that opened is the game: leave it open. It says `Not linked to a main host: results
+- **The window** that opened is the game: leave it open. It says `Not linked: results
   stay on this computer`, which is right for a game played on one computer.
 - **Teams** play in the browser page that opened (`http://localhost:8080/`): tap your table, add your
   team, make your three choices.

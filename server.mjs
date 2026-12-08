@@ -2,7 +2,8 @@
  * Podium game server: serves the iPad app and keeps one shared game state.
  * No dependencies. `node server.mjs` (localhost) or `node server.mjs --lan` (every iPad on the Wi-Fi).
  *
- * Env: PORT (8080), HOST_PIN, LEADER_PIN (the Solutions Architect PIN), RACE_PIN, DATA_DIR (./data).
+ * Env: PORT (8080), HOST_PIN, LEADER_PIN (the Solutions Architect PIN), RACE_PIN, DATA_DIR (./data),
+ * MAIN_HOST (the address of the main host this computer's game is linked to; or main-host.txt).
  * On a cloud host (HOSTING.md): HOST (the address to listen on, 0.0.0.0 in a container) and
  * TRUST_PROXY (which proxy to believe about a visitor's address: cloudflare, render, fly, xff or none).
  * Every PIN defaults to the one event PIN in DEFAULT_PINS below. PIN values are never logged, never
@@ -14,6 +15,11 @@
  * Importing this file starts nothing and touches no disk: `createApp` builds the game, and only
  * running it directly (`node server.mjs`) opens a port. A cloud host imports `createApp`, passes its
  * own `store` and calls `handle` itself (cloud/worker.mjs).
+ *
+ * Linked games (README, section 9): several computers each run the game, and one of them (or the
+ * cloud host) is the main host the event is run from. `POST /api/sync` is the main host's side.
+ * The linked computer's side is `app.link`, driven by the loop in link.mjs, which only
+ * `node server.mjs` starts: nothing in `createApp` uses a timer or the network.
  */
 import { readFile, stat } from "node:fs/promises"
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs"
@@ -23,7 +29,7 @@ import { Buffer } from "node:buffer"
 import { isIP } from "node:net"
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from "node:crypto"
 import { STATIONS, TEAM_COLORS, SESSION, BUDGET_LEVELS, DEFAULT_BUDGET, MAX_TEAMS, TEAM_NAME_MAX, RECENT_MAX, budgetFor, validChoice, decision, upgrade } from "./public/js/catalog.js"
-import { boardFor, lockedDials, isFinished, finishedStations, standings } from "./public/js/model.js"
+import { boardFor, lockedDials, isFinished, finishedStations } from "./public/js/model.js"
 import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS, DROP_S } from "./public/js/raceday.js"
 import { RACE_M as RACE_DISTANCE } from "./public/js/physics.js"
 import { phaseOf, playOpen } from "./public/js/session.js"
@@ -55,6 +61,12 @@ const GRID_ACTION_WINDOW_MS = 60_000
 const REPORT_MIN_GAP_MS = 60
 /** How many cars' autopilot runs may be worked out while answering one request (each takes about a millisecond). */
 const LINES_PER_REQUEST = 2
+/** Linked games: the most changes one sync request may carry, and the most a linked computer keeps waiting. */
+export const SYNC_BATCH = 40
+export const SYNC_QUEUE_MAX = 400
+const SYNC_NOTES_MAX = 12
+const SYNC_REFS_MAX = 100
+const MAIN_HOST_MAX = 200
 
 /** The request header that carries the visitor's address behind each proxy TRUST_PROXY can name. */
 const PROXY_HEADERS = { cloudflare: "cf-connecting-ip", render: "cf-connecting-ip", fly: "fly-client-ip", xff: "x-forwarded-for" }
@@ -112,6 +124,46 @@ const cleanTeamName = (value) => (typeof value === "string" ? value.normalize("N
 /** Two names are the same team name when they match ignoring case. */
 const nameKey = (name) => name.normalize("NFKC").toLowerCase()
 
+/** A team id as the routes accept it, and the id a team gets when it is made on a computer that can be linked: random, so it is the same team everywhere. */
+const TEAM_ID = /^[a-z0-9]{1,8}$/
+const LINKED_TEAM_ID = /^x[a-z0-9]{7}$/
+const newTeamRef = () => `x${[...randomBytes(7)].map((byte) => (byte % 36).toString(36)).join("")}`
+
+/**
+ * The address of a main host, as typed: an http or https address with no user name or password in
+ * it. Only its origin is kept, so nothing but that host's /api/ paths is ever asked for.
+ * Returns { host } ("" for none) or { error }.
+ */
+export function cleanMainHost(value) {
+  const text = String(value ?? "").trim()
+  if (!text) return { host: "" }
+  if (text.length > MAIN_HOST_MAX) return { error: `A main host address is ${MAIN_HOST_MAX} characters or fewer` }
+  let url
+  try {
+    url = new URL(text)
+  } catch {
+    return { error: "Type the main host's whole address, starting with https:// (or http:// for a laptop on the room network)" }
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return { error: "A main host address starts with https:// or http://" }
+  if (url.username || url.password) return { error: "A main host address has no user name or password in it" }
+  if (!url.hostname) return { error: "That address has no host name" }
+  return { host: url.origin }
+}
+
+/**
+ * Where this computer's main host comes from, in order: the MAIN_HOST environment variable, then
+ * the first line of main-host.txt that is not a comment (`file` is that file's text). The Host
+ * controls field is the third source: it is saved with the game, and read in createApp.
+ * Returns { host, source, error }: host "" when neither names one.
+ */
+export function mainHostFrom({ env = process.env, file = "" } = {}) {
+  const fromEnv = String(env.MAIN_HOST || "").trim()
+  const fromFile = String(file || "").split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith("#")) || ""
+  const source = fromEnv ? "MAIN_HOST" : fromFile ? "main-host.txt" : ""
+  const cleaned = cleanMainHost(fromEnv || fromFile)
+  return { host: cleaned.host || "", source, error: cleaned.error || "" }
+}
+
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -130,6 +182,51 @@ const budgetOf = (value) => (BUDGET_LEVELS.some((b) => b.id === value) ? value :
 /** The timer when nothing is running: play is open and nothing expires. */
 const openClock = () => ({ status: "open", totalMs: 0, endsAt: null, remainingMs: null, endedAt: null, endedBy: null, pausedAt: null })
 
+/**
+ * What linked games remember, saved with the game and never sent to a browser as it is.
+ * On a linked computer: `host` (the main host typed into Host controls), `via` (the address the
+ * link was last made through), `game` (the main host's game this computer's data belongs to; null
+ * until it has reached one), `full` (true until the
+ * first answer of a link: everything here is then sent), `queue` (changes the main host has not
+ * confirmed), `moved` (a team made here that turned out to be another computer's team: old id →
+ * its id) and `notes` (changes the main host did not take, for the screen).
+ * On a main host: `refs` (the same, for teams merged by name) and `gone` (ids of removed teams,
+ * so a computer that was away cannot bring one back).
+ */
+const blankSync = () => ({ host: "", via: "", game: null, full: true, queue: [], moved: {}, notes: [], refs: {}, gone: [] })
+
+/** The kinds of change a linked computer sends: each is written once and never changes. */
+const SYNC_OPS = ["team", "lock", "enter", "upgrade"]
+const shortText = (value, max) => (typeof value === "string" && value.length <= max ? value : null)
+/** One change from a sync request or a saved queue, in a known shape and bounded, or null. Whether it is allowed is decided when it is applied. */
+function cleanOp(raw) {
+  if (!raw || typeof raw !== "object" || !SYNC_OPS.includes(raw.op)) return null
+  const at = Number.isFinite(raw.at) && raw.at > 0 ? raw.at : 0
+  if (raw.op === "team") return TEAM_ID.test(String(raw.ref)) && shortText(raw.name, 200) !== null ? { op: "team", ref: raw.ref, name: raw.name } : null
+  if (!TEAM_ID.test(String(raw.team))) return null
+  if (raw.op === "enter") return { op: "enter", team: raw.team, at }
+  if (!STATION_IDS.includes(raw.station)) return null
+  if (raw.op === "lock") return shortText(raw.key, 24) && shortText(raw.value, 24) ? { op: "lock", team: raw.team, station: raw.station, key: raw.key, value: raw.value, at } : null
+  return shortText(raw.upgrade, 24) ? { op: "upgrade", team: raw.team, station: raw.station, upgrade: raw.upgrade, by: oneLine(raw.by, 40), at } : null
+}
+
+/** Saved link bookkeeping, checked field by field: a damaged or hand-edited save can never put anything else there. */
+function migrateSync(saved) {
+  const from = plainObject(saved)
+  const ids = (map) => Object.fromEntries(Object.entries(plainObject(map)).filter(([a, b]) => TEAM_ID.test(a) && TEAM_ID.test(String(b))).slice(-SYNC_REFS_MAX))
+  return {
+    host: cleanMainHost(from.host).host || "",
+    via: cleanMainHost(from.via).host || "",
+    game: typeof from.game === "string" && from.game && from.game.length <= 64 ? from.game : null,
+    full: from.full !== false,
+    queue: (Array.isArray(from.queue) ? from.queue : []).map(cleanOp).filter(Boolean).slice(0, SYNC_QUEUE_MAX),
+    moved: ids(from.moved),
+    notes: (Array.isArray(from.notes) ? from.notes : []).filter((n) => n && Number.isFinite(n.at) && typeof n.text === "string").map((n) => ({ at: n.at, team: TEAM_ID.test(String(n.team)) ? n.team : "", name: oneLine(n.name, TEAM_NAME_MAX), text: oneLine(n.text, 240) })).slice(0, SYNC_NOTES_MAX),
+    refs: ids(from.refs),
+    gone: (Array.isArray(from.gone) ? from.gone : []).filter((id) => TEAM_ID.test(String(id))).slice(-SYNC_REFS_MAX),
+  }
+}
+
 /** A new game: no teams, the Standard budget, every table in play, no timer. Open for play at once. */
 export function blankState() {
   return {
@@ -146,6 +243,7 @@ export function blankState() {
     recent: [],
     /* Who holds each car's driving seat: team id → { hash, at }. The seat's token itself is only ever in the driver's browser. */
     seats: {},
+    sync: blankSync(),
   }
 }
 
@@ -213,7 +311,7 @@ function migrateTeamIdentity(teams, seq) {
   const seen = new Set()
   let last = Math.max(Number.isInteger(seq) && seq > 0 ? seq : 0, ...teams.map((t) => Number(/^t(\d{1,7})$/.exec(String(t.id))?.[1]) || 0))
   teams.forEach((team, i) => {
-    if (typeof team.id !== "string" || !/^[a-z0-9]{1,8}$/.test(team.id) || seen.has(team.id)) team.id = `t${++last}`
+    if (typeof team.id !== "string" || !TEAM_ID.test(team.id) || seen.has(team.id)) team.id = `t${++last}`
     seen.add(team.id)
     team.name = cleanTeamName(team.name).slice(0, TEAM_NAME_MAX) || `Team ${i + 1}`
     if (typeof team.color !== "string" || !/^#[0-9a-f]{3,8}$/i.test(team.color)) team.color = TEAM_COLORS[i % TEAM_COLORS.length]
@@ -269,6 +367,7 @@ export function migrateState(saved) {
     race,
     recent: [],
     seats: {},
+    sync: migrateSync(saved.sync),
   }
   loaded.recent = migrateRecent(saved.recent, loaded.teams)
   loaded.seats = migrateSeats(saved.seats, loaded.teams)
@@ -318,14 +417,58 @@ function loadState(store) {
 /**
  * `env` is the process environment (tests pass their own); PINs come from it or the defaults, never
  * from the saved game. `store` is where the game is kept (see fileStore): a cloud host passes its own.
+ * `mainHost` makes this a computer that can be linked to a main host: the address from MAIN_HOST or
+ * main-host.txt (see mainHostFrom), or "" when neither sets one and Host controls may. Left out (a
+ * cloud host), the game can be a main host but never links to one.
  */
-export function createApp({ dataDir = join(ROOT, "data"), env = process.env, store = fileStore(dataDir) } = {}) {
+export function createApp({ dataDir = join(ROOT, "data"), env = process.env, store = fileStore(dataDir), mainHost } = {}) {
   const { host: hostPin, leader: architectPin, race: racePin } = resolvePins(env)
   let state = loadState(store)
   const save = () => store.save(state)
   const bump = () => {
     state.version += 1
     save()
+  }
+
+  /* ---------------------------------------------------------------- linked games: this computer's side */
+
+  const linkable = mainHost !== undefined
+  const fixed = !linkable ? null : typeof mainHost === "string" ? mainHostFrom({ env: { MAIN_HOST: mainHost } }) : { host: "", source: "", error: "", ...mainHost }
+  /** The main host this computer is linked to, or "": MAIN_HOST, then main-host.txt, then the address saved from Host controls. */
+  const hostNow = () => (linkable ? fixed.host || state.sync.host : "")
+  /** How the link is doing. In memory only: it is found out again after a restart. `session` changes when the address does, so a late answer from the old one is ignored. */
+  let wire = { status: "new", detail: "", version: 0, session: 0, later: "", pinRefused: false }
+  /** Set by the link loop (link.mjs): called when there is something new to send. */
+  let onChange = null
+  /* The address this computer's link was made through has changed (the file, the variable): the next answer starts the link afresh. */
+  if (linkable && hostNow() !== (state.sync.via || "")) state.sync.full = true
+  /** True while changes made here are kept for the main host: linked, and past the first answer (until then everything here is sent). */
+  const recording = () => Boolean(hostNow()) && !state.sync.full
+  const record = (op) => {
+    if (!recording()) return
+    state.sync.queue.push(op)
+    onChange?.()
+  }
+  const queueFull = (res) => {
+    if (!recording() || state.sync.queue.length < SYNC_QUEUE_MAX) return false
+    send(res, 503, { error: "Too many changes on this computer are waiting for the main host. Wait for the link to come back, then try again." })
+    return true
+  }
+  /** Everything this computer holds, as the changes that would make it: sent at the first answer of a link. */
+  const opsFromState = () => state.teams.flatMap((t) => [
+    { op: "team", ref: t.id, name: t.name },
+    ...STATION_IDS.flatMap((station) => lockedDials(t, station).map((key) => ({ op: "lock", team: t.id, station, key, value: t.choices[key], at: t.touched[station] || 0 }))),
+    ...STATION_IDS.filter((station) => t.upgrades[station]).map((station) => ({ op: "upgrade", team: t.id, station, upgrade: t.upgrades[station].id, by: t.upgrades[station].by, at: t.upgrades[station].at })),
+    ...(t.entered?.by === "team" ? [{ op: "enter", team: t.id, at: t.entered.at }] : []),
+  ])
+  /** What every screen is told about the link (the indicator, Drive, Host controls): never the queue itself. */
+  const linkInfo = () => {
+    if (!linkable) return undefined
+    const host = hostNow()
+    const sync = state.sync
+    const common = { host, source: fixed.host ? fixed.source : host ? "Host controls" : "", editable: !fixed.host, problem: fixed.error ? `${fixed.source}: ${fixed.error}` : "", game: sync.game }
+    if (!host) return { ...common, status: "off" }
+    return { ...common, status: wire.status, detail: wire.detail, pending: sync.full ? opsFromState().length : sync.queue.length, later: wire.later, pinRefused: wire.pinRefused, moved: sync.moved, notes: sync.notes }
   }
 
   const isHost = (req) => sameSecret(req.headers["x-pin"], hostPin)
@@ -380,7 +523,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     return null
   }
   const stationOf = (id) => STATIONS.find((s) => s.id === id)
-  const team = (id) => state.teams.find((t) => t.id === id)
+  /** A team by its id, or by an id it was known under before it turned out to be another computer's team. */
+  const team = (id) => state.teams.find((t) => t.id === id) || state.teams.find((t) => t.id === (state.sync.moved[id] || state.sync.refs[id]))
 
   /** New teams per address, in memory: a courtesy limit on a route that needs no PIN. */
   const teamCreates = new Map()
@@ -429,17 +573,10 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
    */
   let sent = { id: "", version: 0, json: "" }
   const stateText = () => {
-    if (sent.id !== state.id || sent.version !== state.version) sent = { id: state.id, version: state.version, json: JSON.stringify(state) }
+    if (sent.id !== state.id || sent.version !== state.version) sent = { id: state.id, version: state.version, json: JSON.stringify({ ...state, sync: undefined, link: linkInfo() }) }
     return `${sent.json.slice(0, -1)},"now":${Date.now()}}`
   }
   const sendState = (res) => sendText(res, 200, stateText())
-
-  /** The ladder with every table's board, worked out once per version (the race and the upgrade checks read it). */
-  let scored = { id: "", version: 0, rows: [] }
-  const ladder = () => {
-    if (scored.id !== state.id || scored.version !== state.version) scored = { id: state.id, version: state.version, rows: standings(state) }
-    return scored.rows
-  }
 
   /**
    * The race as it runs: each driver's last accepted report and each car's autopilot run. In memory
@@ -473,6 +610,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
   const snapshot = () => {
     const now = Date.now()
     const race = state.race
+    /* A linked computer does not run the race: it says where it runs. */
+    if (hostNow()) return { now, on: Boolean(race), done: Boolean(race?.result), elsewhere: hostNow() }
     if (!race) return { now, on: false }
     if (race.result) return { now, on: true, done: true, startsAt: race.startsAt }
     const t = raceSeconds(now)
@@ -491,6 +630,327 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
   const breachWords = (board) => {
     const b = board.breaches[0]
     return b.kind === "fia" ? `breaks FIA ${b.rule}` : `${b.title.charAt(0).toLowerCase()}${b.title.slice(1)}`
+  }
+
+  /* ---------------------------------------------------------------- one set of checks, whoever asks: a browser here, or a linked computer through /api/sync */
+
+  /** Whether a team called `value` may be added now: { name } (cleaned), or { status, error }. */
+  const newTeamProblem = (value) => {
+    const closed = lockReason()
+    if (closed) return { status: 409, error: closed }
+    const checked = checkTeamName(value)
+    if (checked.error) return checked
+    if (state.teams.length >= MAX_TEAMS) return { status: 409, error: `All ${MAX_TEAMS} team places are taken. Pick your team from the list, or ask the host to remove one.` }
+    return checked
+  }
+  /**
+   * Add the team. On a computer that can be linked its id is random, so it is the same team on
+   * every computer it reaches; on a cloud host it is the next number. `id` is given for a team
+   * that was made on a linked computer.
+   */
+  const createTeam = (name, id) => {
+    if (!id) {
+      if (!linkable) state.teamSeq += 1
+      id = linkable ? newTeamRef() : `t${state.teamSeq}`
+    }
+    const t = blankTeam(id, name, freeColor(state.teams))
+    state.teams.push(t)
+    return t
+  }
+  /** Why this dial cannot be locked to this setting, or null. */
+  const dialProblem = (t, station, key, value) => {
+    const d = decision(key)
+    if (!d || d.station !== station || !validChoice(key, value)) return "That is not a setting on this table"
+    if (isFinished(t, station)) return "This table is finished: its three choices are final"
+    if (t.choices[key] !== undefined) return "That choice is locked: one tap decides it"
+    return null
+  }
+  const setDial = (t, station, key, value, at = Date.now()) => {
+    t.choices[key] = value
+    t.touched[station] = at
+  }
+  /** Lock one dial through every check (the phase, the table, the dial), finishing the table on its third. Returns null, or { status, error }. */
+  const lockDial = (t, station, key, value, at = Date.now()) => {
+    const reason = lockReason(t, station)
+    if (reason) return { status: 409, error: reason }
+    const why = dialProblem(t, station, key, value)
+    if (why) return { status: 409, error: why }
+    setDial(t, station, key, value, at)
+    if (isFinished(t, station)) finishTable(t, station, at)
+    return null
+  }
+  /** Why this team cannot enter the race now, or null. */
+  const enterProblem = (t) => {
+    if (state.race) return { status: 409, error: lockReason() }
+    if (!finishedStations(t, state.settings.stations).length) return { status: 409, error: "Finish at least one table before entering the race" }
+    return null
+  }
+  /** Why this team cannot be given upgrade `u` at this table, or null: finished, in the zone, once, and before the race. */
+  const upgradeProblem = (t, station, u) => {
+    if (!u) return { status: 400, error: "Pick one of this table's upgrades" }
+    if (state.race) return { status: 409, error: "The race has started: upgrades are closed" }
+    if (!isFinished(t, station)) return { status: 409, error: "This team has not finished this table" }
+    const board = boardFor(station, t.choices, state.settings.budget)
+    if (!board.inZone) return { status: 409, error: `This table is not in the zone (${board.allowed ? "off target" : breachWords(board)}), so it cannot be upgraded` }
+    if (t.upgrades[station]) return { status: 409, error: "This team already has its upgrade at this table" }
+    return null
+  }
+  const giveUpgrade = (t, station, u, by, at = Date.now()) => {
+    t.upgrades[station] = { id: u.id, gain: u.gain, at, by: oneLine(by, 40) || stationOf(station).architect }
+    note(t, station, "upgrade", `${t.name} earned an upgrade at ${stationOf(station).name}`)
+  }
+
+  /* ---------------------------------------------------------------- linked games: the main host's side */
+
+  const rememberRef = (map, from, to) => {
+    map[from] = to
+    for (const key of Object.keys(map).slice(0, -SYNC_REFS_MAX)) delete map[key]
+  }
+  /**
+   * One change from a linked computer, through the same checks as the public routes; the scores
+   * are worked out here, from the choices. Applying a change twice changes nothing, so a batch that
+   * is sent again (its answer was lost) is harmless. Returns { ok: true, team? }, { ok: false,
+   * error, kind? } for a change that is refused for good, or { later } for one to send again:
+   * a limit, not a refusal.
+   */
+  function applySynced(req, op, done) {
+    const refuse = (error, kind) => ({ ok: false, error, ...(kind ? { kind } : {}) })
+    if (op.op === "team") {
+      const known = team(op.ref)
+      if (known) return { ok: true, team: known.id }
+      if (state.sync.gone.includes(op.ref)) return refuse("The host removed this team")
+      /* The same name, whatever the capitals, is the same team: the second computer is told the first one's id. */
+      const name = cleanTeamName(op.name)
+      const same = name && state.teams.find((t) => nameKey(t.name) === nameKey(name))
+      if (same) {
+        if (LINKED_TEAM_ID.test(op.ref)) rememberRef(state.sync.refs, op.ref, same.id)
+        done.changed = true
+        return { ok: true, team: same.id }
+      }
+      if (!LINKED_TEAM_ID.test(op.ref)) return refuse("That team is not part of this game")
+      const checked = newTeamProblem(op.name)
+      if (checked.error) return refuse(checked.error)
+      if (teamCreateLimited(req)) return { later: "Too many new teams from one address: the main host takes more in a few minutes" }
+      countTeamCreate(req)
+      createTeam(checked.name, op.ref)
+      done.changed = true
+      return { ok: true, team: op.ref }
+    }
+    const t = team(op.team)
+    if (!t) return refuse(state.sync.gone.includes(op.team) ? "The host removed this team" : "No such team")
+    if (op.op === "lock") {
+      if (t.choices[op.key] === op.value) return { ok: true }
+      const problem = lockDial(t, op.station, op.key, op.value)
+      if (problem) return refuse(problem.error)
+      done.changed = true
+      return { ok: true }
+    }
+    if (op.op === "enter") {
+      if (t.entered) return { ok: true }
+      const problem = enterProblem(t)
+      if (problem) return refuse(problem.error)
+      if (gridActionLimited(req)) return { later: "Too many race entries from one address: the main host takes more in a minute" }
+      t.entered = { at: Date.now(), by: "team" }
+      done.changed = true
+      return { ok: true }
+    }
+    /* An upgrade needs the Solutions Architect PIN: the linked computer sends its own with the request. A wrong one counts as one failed attempt per request. */
+    if (pinRateLimited(req)) return { later: "Too many failed PIN attempts from one address: the main host takes upgrades again in five minutes" }
+    if (!isArchitect(req)) {
+      if (!done.failed) failedPin(req)
+      done.failed = true
+      return refuse("The main host did not accept this computer's Solutions Architect PIN", "pin")
+    }
+    clearPinFailures(req)
+    if (t.upgrades[op.station]?.id === op.upgrade) return { ok: true }
+    const u = upgrade(op.station, op.upgrade)
+    const problem = upgradeProblem(t, op.station, u)
+    if (problem) return refuse(problem.error)
+    giveUpgrade(t, op.station, u, op.by)
+    done.changed = true
+    return { ok: true }
+  }
+
+  /* ---------------------------------------------------------------- linked games: taking the main host's answer */
+
+  const addNote = (teamId, name, text) => {
+    if (state.sync.notes.some((n) => n.team === teamId && n.text === text)) return
+    state.sync.notes = [{ at: Date.now(), team: teamId, name, text }, ...state.sync.notes].slice(0, SYNC_NOTES_MAX)
+  }
+  /** Say on this computer's screens that the main host did not take a change made here, and why. */
+  const noteDropped = (op, error, kind) => {
+    const t = op.op === "team" ? null : state.teams.find((x) => x.id === op.team)
+    const name = op.op === "team" ? cleanTeamName(op.name).slice(0, TEAM_NAME_MAX) : t?.name || ""
+    if (op.op === "team") return addNote(op.ref, name, `${name} was not added on the main host. ${error}`)
+    if (!t) return addNote(op.team, name, "The host removed this team on the main host.")
+    if (op.op === "lock") {
+      const d = decision(op.key)
+      const kept = d?.options.find((o) => o.id === t.choices[op.key])
+      if (kept && kept.id !== op.value) return addNote(t.id, name, `${d.name}: another computer locked \u201c${kept.name}\u201d first, so that choice stands.`)
+      return addNote(t.id, name, `${d?.name || "A choice"} made on this computer was not taken by the main host. ${error}`)
+    }
+    if (op.op === "enter") return addNote(t.id, name, `Entering the race was not taken by the main host. ${error}`)
+    if (kind === "pin") return addNote(t.id, name, "The upgrade was not added: the main host did not accept this computer's Solutions Architect PIN. Add the upgrade on the main host, or start this computer with the main host's PINs.")
+    return addNote(t.id, name, `The upgrade was not added on the main host. ${error}`)
+  }
+  /** A team made here is another computer's team (the same name): browsers and waiting changes follow it to that team's id. */
+  const movedTo = (from, to) => {
+    rememberRef(state.sync.moved, from, to)
+    for (const [key, id] of Object.entries(state.sync.moved)) if (id === from) state.sync.moved[key] = to
+  }
+  /**
+   * Put one waiting change back on top of the main host's game, through the same checks. True when
+   * it still stands and is still to be sent; false when the main host already has it, or it no
+   * longer applies (then the screen is told why).
+   */
+  function replay(op) {
+    if (op.op === "team") {
+      if (state.teams.some((t) => t.id === op.ref)) return false
+      const name = cleanTeamName(op.name)
+      const same = name && state.teams.find((t) => nameKey(t.name) === nameKey(name))
+      if (same) {
+        movedTo(op.ref, same.id)
+        return false
+      }
+      const checked = newTeamProblem(op.name)
+      if (checked.error) {
+        noteDropped(op, checked.error)
+        return false
+      }
+      createTeam(checked.name, op.ref)
+      return true
+    }
+    if (state.sync.moved[op.team]) op.team = state.sync.moved[op.team]
+    const t = state.teams.find((x) => x.id === op.team)
+    if (!t) return false
+    if (op.op === "lock") {
+      if (t.choices[op.key] === op.value) return false
+      const problem = lockDial(t, op.station, op.key, op.value, op.at || undefined)
+      if (problem) noteDropped(op, problem.error)
+      return !problem
+    }
+    if (op.op === "enter") {
+      if (t.entered) return false
+      const problem = enterProblem(t)
+      if (problem) noteDropped(op, problem.error)
+      else t.entered = { at: op.at || Date.now(), by: "team" }
+      return !problem
+    }
+    if (t.upgrades[op.station]?.id === op.upgrade) return false
+    const u = upgrade(op.station, op.upgrade)
+    const problem = upgradeProblem(t, op.station, u)
+    if (problem) noteDropped(op, problem.error)
+    else giveUpgrade(t, op.station, u, op.by, op.at || undefined)
+    return !problem
+  }
+  /** Teams made here before this computer was ever linked have numbered ids, which another computer may be using: give each a random one. Browsers then choose their team again. */
+  const ownTeamIds = () => {
+    const renamed = state.teams.filter((t) => !LINKED_TEAM_ID.test(t.id))
+    for (const t of renamed) {
+      const id = newTeamRef()
+      for (const e of state.recent) if (e.team === t.id) e.team = id
+      t.id = id
+    }
+    if (renamed.length) state.id = randomUUID()
+  }
+  const linkChanged = (status, detail = "") => {
+    if (wire.status === status && wire.detail === detail) return false
+    wire = { ...wire, status, detail }
+    bump()
+    return true
+  }
+  const current = (out) => Boolean(out) && out.host === hostNow() && out.session === wire.session
+
+  /**
+   * The linked computer's side, driven by the loop in link.mjs (or by a test): `outbox()` says what
+   * to ask the main host next, `absorb()` takes its answer, `failed()` records that there was none.
+   * Nothing here uses the network or a timer.
+   */
+  const link = !linkable ? null : {
+    host: hostNow,
+    info: linkInfo,
+    set onChange(fn) {
+      onChange = fn
+    },
+    /** What to send next: the first question of a link, a batch of waiting changes, or the cheap "anything new?". Null when not linked. */
+    outbox() {
+      const host = hostNow()
+      if (!host) return null
+      const base = { host, session: wire.session }
+      if (state.sync.full) return { ...base, first: true }
+      if (state.sync.queue.length && !wire.later) return { ...base, game: state.sync.game, ops: state.sync.queue.slice(0, SYNC_BATCH) }
+      return { ...base, game: state.sync.game, since: wire.version }
+    },
+    /** A limit on the main host asked this computer to wait: the loop calls this when the wait is over. */
+    retry() {
+      if (wire.later) wire = { ...wire, later: "" }
+    },
+    /**
+     * Take the main host's answer to `out`: its whole game (or "nothing new"). This computer's
+     * game becomes the main host's, with the changes still waiting here replayed on top. `at` is
+     * this computer's clock at the middle of the exchange, so the main host's times can be told in
+     * this computer's time. Returns true when the game here changed.
+     */
+    absorb(out, answer, at = Date.now()) {
+      if (!current(out)) return false
+      if (!out.ops && !out.first && answer?.unchanged === true) return linkChanged("ok")
+      const main = out.ops ? answer?.state : answer
+      if (!main || typeof main !== "object" || typeof main.id !== "string" || !Number.isInteger(main.version) || (out.ops && answer.ok !== true)) return this.failed(out, "wrong", "notpodium")
+      if (main.id === state.id) return this.failed(out, "wrong", "self")
+      if (main.link?.host) return this.failed(out, "wrong", "linked")
+      let theirs
+      try {
+        theirs = migrateState(main)
+      } catch {
+        return this.failed(out, "wrong", "notpodium")
+      }
+      const sync = state.sync
+      /* The same game: the one this computer was in step with, or a computer that held that game and is now the main host. */
+      const same = sync.game === null || main.id === sync.game || (typeof main.link?.game === "string" && main.link.game === sync.game)
+      let queue = sync.queue
+      if (!same) queue = []
+      else if (out.first) {
+        if (sync.game === null) ownTeamIds()
+        queue = opsFromState()
+      }
+      /* The main host's game, with its times told in this computer's time. */
+      const delta = Number.isFinite(main.now) ? at - main.now : 0
+      const shift = (value) => (Number.isFinite(value) ? Math.round(value + delta) : value)
+      const race = theirs.race && { ...theirs.race, startsAt: shift(theirs.race.startsAt), result: theirs.race.result && { ...theirs.race.result, finishedAt: shift(theirs.race.result.finishedAt) } }
+      state = {
+        ...state,
+        id: same ? state.id : randomUUID(),
+        settings: theirs.settings,
+        clock: { ...theirs.clock, endsAt: shift(theirs.clock.endsAt), endedAt: shift(theirs.clock.endedAt), pausedAt: shift(theirs.clock.pausedAt) },
+        readout: theirs.readout && { startedAt: shift(theirs.readout.startedAt) },
+        teams: theirs.teams,
+        race,
+        recent: theirs.recent,
+        seats: theirs.seats,
+        sync: { ...sync, game: main.id, full: false, via: out.host, ...(same ? {} : { moved: {}, notes: [] }) },
+      }
+      /* The answers to the changes just sent: a refusal is told to the screen; a team that was merged into another is followed. */
+      if (same && out.ops) {
+        const results = (Array.isArray(answer.results) ? answer.results : []).slice(0, out.ops.length)
+        results.forEach((result, i) => {
+          const op = queue[i]
+          if (op !== out.ops[i]) return
+          if (result?.ok && op.op === "team" && TEAM_ID.test(String(result.team)) && result.team !== op.ref) movedTo(op.ref, result.team)
+          if (result?.ok === false) noteDropped(op, oneLine(result.error, 200), result.kind)
+          if (result?.ok === false && result.kind === "pin") wire = { ...wire, pinRefused: true }
+        })
+        if (queue.slice(0, results.length).every((op, i) => op === out.ops[i])) queue = queue.slice(results.length)
+      }
+      state.sync.queue = queue.filter(replay)
+      wire = { ...wire, status: "ok", detail: "", version: main.version, later: out.ops ? oneLine(answer.later, 200) : wire.later }
+      bump()
+      return true
+    },
+    /** The main host did not answer, or not as a main host: "down" (not reachable), "cert" (its certificate is not trusted here) or "wrong" (the address is not a Podium main host). */
+    failed(out, status, detail = "") {
+      if (!current(out)) return false
+      return linkChanged(status, oneLine(detail, 80))
+    },
   }
 
   const routes = {
@@ -520,16 +980,13 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
      * and shows up in the team list on every other iPad.
      */
     "POST /api/teams": (req, res, { body }) => {
-      const closed = lockReason()
-      if (closed) return send(res, 409, { error: closed })
-      const checked = checkTeamName(body?.name)
+      const checked = newTeamProblem(body?.name)
       if (checked.error) return send(res, checked.status, { error: checked.error })
-      if (state.teams.length >= MAX_TEAMS) return send(res, 409, { error: `All ${MAX_TEAMS} team places are taken. Pick your team from the list, or ask the host to remove one.` })
       if (teamCreateLimited(req)) return send(res, 429, { error: "Too many new teams from this device. Pick your team from the list, or try again in a few minutes." })
+      if (queueFull(res)) return
       countTeamCreate(req)
-      state.teamSeq += 1
-      const t = blankTeam(`t${state.teamSeq}`, checked.name, freeColor(state.teams))
-      state.teams.push(t)
+      const t = createTeam(checked.name)
+      record({ op: "team", ref: t.id, name: t.name })
       bump()
       return send(res, 201, { ok: true, team: t, version: state.version })
     },
@@ -549,6 +1006,10 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
         state.teams = state.teams.filter((x) => x.id !== t.id)
         state.recent = state.recent.filter((e) => e.team !== t.id)
         delete state.seats[t.id]
+        /* Remembered, with every id it was known under: a linked computer that was away cannot bring it back. */
+        const refs = Object.keys(state.sync.refs).filter((ref) => state.sync.refs[ref] === t.id)
+        for (const ref of refs) delete state.sync.refs[ref]
+        state.sync.gone = [...state.sync.gone, t.id, ...refs].slice(-SYNC_REFS_MAX)
       } else {
         return send(res, 400, { error: "Rename or remove a team" })
       }
@@ -700,26 +1161,78 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
       const t = team(body?.team)
       if (!t) return send(res, 404, { error: "No such team" })
       const u = upgrade(station, body?.upgrade)
-      if (!u) return send(res, 400, { error: "Pick one of this table's upgrades" })
-      if (state.race) return send(res, 409, { error: "The race has started: upgrades are closed" })
-      const result = ladder().find((row) => row.team.id === t.id).tables[station]
-      if (!result?.finished) return send(res, 409, { error: "This team has not finished this table" })
-      if (!result.inZone) return send(res, 409, { error: `This table is not in the zone (${result.board.allowed ? "off target" : breachWords(result.board)}), so it cannot be upgraded` })
-      if (t.upgrades[station]) return send(res, 409, { error: "This team already has its upgrade at this table" })
-      t.upgrades[station] = { id: u.id, gain: u.gain, at: Date.now(), by: oneLine(body?.by, 40) || stationOf(station).architect }
-      note(t, station, "upgrade", `${t.name} earned an upgrade at ${stationOf(station).name}`)
+      const problem = upgradeProblem(t, station, u)
+      if (problem) return send(res, problem.status, { error: problem.error })
+      /* On a linked computer the upgrade also has to reach the main host, which checks the PIN this computer was started with. */
+      if (hostNow() && wire.pinRefused) return send(res, 409, { error: "The main host did not accept this computer's Solutions Architect PIN, so upgrades cannot be added from here. Add it on the main host, or start this computer with the main host's PINs." })
+      if (queueFull(res)) return
+      giveUpgrade(t, station, u, body?.by)
+      record({ op: "upgrade", team: t.id, station, upgrade: u.id, by: t.upgrades[station].by, at: t.upgrades[station].at })
       bump()
+      return sendState(res)
+    },
+    /**
+     * Linked games, the main host's side: a linked computer sends the changes made on it,
+     * { game, ops }, at most SYNC_BATCH at a time. Each goes through the same checks as the public
+     * routes and nothing in it is believed: results, seconds and standings are worked out here,
+     * from the choices. The answer is this game, whole, so the linked computer can fall in step.
+     * `game` must be this game's id: a computer still holding a game from before a restart is told
+     * so (`known: false`) and none of its changes is applied.
+     */
+    "POST /api/sync": (req, res, { body }) => {
+      if (hostNow()) return send(res, 409, { error: "This computer is linked to a main host itself, so it cannot be one", linked: true })
+      if (!body || typeof body !== "object" || !Array.isArray(body.ops) || body.ops.length > SYNC_BATCH || typeof body.game !== "string" || body.game.length > 64) return send(res, 400, { error: `A sync request is { game, ops }, with ${SYNC_BATCH} changes or fewer` })
+      const ops = body.ops.map(cleanOp)
+      if (ops.includes(null)) return send(res, 400, { error: "That is not a change this game knows" })
+      const known = body.game === state.id
+      const results = []
+      const done = { changed: false, failed: false }
+      let later = ""
+      if (known) {
+        for (const op of ops) {
+          const result = applySynced(req, op, done)
+          if (result.later) {
+            later = result.later
+            break
+          }
+          results.push(result)
+        }
+      }
+      if (done.changed) bump()
+      return sendText(res, 200, `{"ok":true,"known":${known},"results":${JSON.stringify(results)},"later":${JSON.stringify(later)},"state":${stateText()}}`)
+    },
+    /**
+     * Link this computer to a main host, or unlink it ({ host: "" }): the address typed into Host
+     * controls, saved with the game. Only where MAIN_HOST and main-host.txt set none, and never on
+     * a cloud host. From the next answer on, the game here is the main host's.
+     */
+    "POST /api/host/link": (req, res, { body }) => {
+      if (requireHost(req, res)) return
+      if (!linkable) return send(res, 409, { error: "A hosted game is a main host: it cannot be linked to another" })
+      if (fixed.host) return send(res, 409, { error: `The main host is set by ${fixed.source} on this computer: change it there` })
+      const cleaned = cleanMainHost(typeof body?.host === "string" ? body.host : "")
+      if (cleaned.error) return send(res, 400, { error: cleaned.error })
+      if (cleaned.host !== state.sync.host) {
+        state.sync = { ...state.sync, host: cleaned.host, full: true, queue: [] }
+        wire = { status: "new", detail: "", version: 0, session: wire.session + 1, later: "", pinRefused: false }
+        bump()
+        onChange?.()
+      }
       return sendState(res)
     },
     "POST /api/host/reset": (req, res) => {
       if (requireHost(req, res)) return
-      state = blankState()
+      state = { ...blankState(), sync: { ...blankSync(), host: state.sync.host } }
       teamCreates.clear()
       gridActions.clear()
       bump()
       return sendState(res)
     },
   }
+
+  /** On a linked computer the event is run from the main host: these answer with where, and change nothing here. */
+  const RUN_ON_MAIN_HOST = new Set(["POST /api/host/team", "POST /api/host/budget", "POST /api/host/timer", "POST /api/host/race", "POST /api/race/run", "POST /api/host/seat", "POST /api/race/report", "POST /api/host/readout", "POST /api/host/unrace", "POST /api/host/reset"])
+  const runElsewhere = (res) => send(res, 409, { error: "This computer is linked to a main host: the timer, the teams, the budget, the race and restart are run from there", mainHost: hostNow() })
 
   function endPlay(by) {
     Object.assign(state.clock, { status: "ended", endsAt: null, remainingMs: 0, endedAt: Date.now(), endedBy: by })
@@ -749,7 +1262,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
    * driver, or whose driver has gone quiet, is where its autopilot run says it is.
    */
   function raceTick() {
-    if (!state.race || state.race.result) return
+    /* A linked computer does not run the race: the main host classifies it, and the result arrives with its game. */
+    if (!state.race || state.race.result || hostNow()) return
     const ready = prepareLines()
     const t = raceSeconds()
     if (!ready || t <= 0) return
@@ -760,9 +1274,9 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
   }
 
   /** The table's third choice has just locked: it is finished, it scores, and the projector's ticker says so. */
-  function finishTable(t, station) {
+  function finishTable(t, station, at = Date.now()) {
     const board = boardFor(station, t.choices, state.settings.budget)
-    t.finished[station] = finishRecord(board, Date.now())
+    t.finished[station] = finishRecord(board, at)
     const name = stationOf(station).name
     if (board.allowed) note(t, station, "found", `${t.name} found ${board.seconds.toFixed(2)} s at ${name}`)
     else note(t, station, "blocked", `${t.name}: not allowed at ${name}, ${breachWords(board)}`)
@@ -810,14 +1324,13 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
         reasons[key] = why
       }
       let changed = false
+      if (queueFull(res)) return
       for (const [key, value] of Object.entries(changes).slice(0, 12)) {
-        const d = decision(key)
-        if (!d || d.station !== station || !validChoice(key, value)) refuse(key, "That is not a setting on this table")
-        else if (isFinished(t, station)) refuse(key, "This table is finished: its three choices are final")
-        else if (t.choices[key] !== undefined) refuse(key, "That choice is locked: one tap decides it")
+        const why = dialProblem(t, station, key, value)
+        if (why) refuse(key, why)
         else {
-          t.choices[key] = value
-          t.touched[station] = Date.now()
+          setDial(t, station, key, value)
+          record({ op: "lock", team: t.id, station, key, value, at: t.touched[station] })
           changed = true
         }
       }
@@ -835,9 +1348,12 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     enter: (req, res, t) => {
       if (state.race) return send(res, 409, { error: lockReason() })
       if (!t.entered) {
-        if (!finishedStations(t, state.settings.stations).length) return send(res, 409, { error: "Finish at least one table before entering the race" })
+        const problem = enterProblem(t)
+        if (problem) return send(res, problem.status, { error: problem.error })
         if (gridActionLimited(req)) return send(res, 429, { error: "Too many race entries from this device. Try again in a minute." })
+        if (queueFull(res)) return
         t.entered = { at: Date.now(), by: "team" }
+        record({ op: "enter", team: t.id, at: t.entered.at })
         bump()
       }
       return send(res, 200, { ok: true, team: t, version: state.version })
@@ -848,6 +1364,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
      * others watch. Seats are fixed from lights out.
      */
     seat: (req, res, t, body) => {
+      if (hostNow()) return runElsewhere(res)
       if (state.race && (state.race.result || Date.now() >= state.race.startsAt)) return send(res, 409, { error: "The race has started: the seats are fixed" })
       const seat = state.seats[t.id]
       const mine = holdsSeat(t.id, body?.token)
@@ -885,6 +1402,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
           res.setHeader("retry-after", String(Math.ceil(PIN_FAILURE_WINDOW_MS / 1000)))
           return send(res, 429, { error: "Too many failed PIN attempts. Try again in five minutes." })
         }
+        if (hostNow() && RUN_ON_MAIN_HOST.has(key)) return runElsewhere(res)
         if (routes[key]) return routes[key](req, res, { body, query })
         const match = url.pathname.match(/^\/api\/teams\/([a-z0-9]{1,8})\/(choices|enter|seat)$/)
         if (match && req.method === "POST") {
@@ -904,7 +1422,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
   }
 
   /* `close` is kept for callers that stop an app: nothing runs in the background, so there is nothing to stop. */
-  return { handle, save, getState: () => state, close: () => {} }
+  return { handle, save, getState: () => state, close: () => {}, link }
 }
 
 function sendText(res, status, text) {
@@ -1003,7 +1521,10 @@ if (isDirectRun()) {
       spawn(command, args, { stdio: "ignore", ...options }).on("error", () => {}).unref()
     } catch {}
   }
-  const app = createApp({ dataDir: process.env.DATA_DIR || join(ROOT, "data") })
+  /* The main host this computer is linked to, if any: MAIN_HOST, then main-host.txt beside this file (Host controls can set one when neither does). */
+  const hostFile = join(ROOT, "main-host.txt")
+  const configured = mainHostFrom({ file: existsSync(hostFile) ? readFileSync(hostFile, "utf8") : "" })
+  const app = createApp({ dataDir: process.env.DATA_DIR || join(ROOT, "data"), mainHost: configured })
   const server = createServer(app.handle)
   server.on("error", async (err) => {
     if (err.code === "EADDRINUSE") {
@@ -1057,7 +1578,11 @@ if (isDirectRun()) {
     if (hostFromEnv()) console.log(`[podium] Listening on ${bind}:${port} (HOST from the environment: a cloud host or container).`)
     console.log(`[podium] Failed PINs are counted per visitor address: ${proxySummary()}.`)
     console.log(`[podium] PINs in use: ${pinSummary()}. Values are never printed (the default is the event PIN in the README).`)
-    console.log(`[podium] Not linked to a main host: results stay on this computer.`)
+    if (configured.error) console.error(`[podium] ${configured.source} holds an address Podium cannot use. ${configured.error}.`)
+    /* The link loop lives in its own file, loaded here and nowhere else: a cloud host never has it. */
+    import(pathToFileURL(join(ROOT, "link.mjs")).href)
+      .then(({ startLink }) => startLink(app, { pin: () => resolvePins().leader, log: (line) => console.log(`[podium] ${line}`) }))
+      .catch((err) => console.error(`[podium] Could not start the link to a main host: ${err.message}. Results stay on this computer.`))
     if (process.env.PODIUM_OPEN) openBrowser(`${base}/`)
   })
 }

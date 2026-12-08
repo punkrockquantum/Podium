@@ -92,7 +92,8 @@ test("a fresh game is open at once: with no host action a team adds itself and l
     assert.equal(health.phase, "open", "a new game is open, untimed play")
     assert.equal(health.teams, 0)
     const s = fresh.getState()
-    assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "seats", "settings", "teamSeq", "teams", "version"], "the state holds no queues, pitches or table check-ins")
+    assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "seats", "settings", "sync", "teamSeq", "teams", "version"], "the state holds no queues, pitches or table check-ins")
+    assert.deepEqual(s.sync, { host: "", via: "", game: null, full: true, queue: [], moved: {}, notes: [], refs: {}, gone: [] }, "and the bookkeeping for linked games is empty")
     assert.equal(s.clock.status, "open")
     assert.equal(s.clock.endsAt, null, "nothing expires")
     assert.equal(s.settings.budget, "standard", "the budget level is Standard with no action needed")
@@ -786,7 +787,9 @@ test("the poll: an unchanged game is answered without the state, a changed one w
   assert.equal(next.json.version, s.version + 1)
   assert.equal(next.json.teams[0].choices.location, "colo")
   assert.ok(next.json.now >= s.now)
-  assert.deepEqual({ ...next.json, now: 0 }, { ...app.getState(), now: 0 }, "the poll carries the whole state and nothing else")
+  const { sync, ...game } = app.getState()
+  assert.deepEqual({ ...next.json, now: 0 }, { ...game, now: 0 }, "the poll carries the whole game and nothing else: not the bookkeeping for linked games, and no link on a game that is not linked")
+  assert.ok(sync && !("sync" in next.json) && !("link" in next.json))
 })
 
 test("removed routes and retired tables are gone", async () => {
@@ -904,7 +907,8 @@ test("a save written before the simplification loads cleanly: teams and choices 
   try {
     assert.deepEqual(await readdir(other), ["state.json"], "the save was read, not set aside as damaged")
     const s = structuredClone(loaded.getState())
-    assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "seats", "settings", "teamSeq", "teams", "version"], "queues, pitches, availability and table check-ins are dropped")
+    assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "seats", "settings", "sync", "teamSeq", "teams", "version"], "queues, pitches, availability and table check-ins are dropped")
+    assert.deepEqual(s.sync, { host: "", via: "", game: null, full: true, queue: [], moved: {}, notes: [], refs: {}, gone: [] }, "an old save has never been linked")
     assert.deepEqual([s.id, s.version, s.teamSeq], [saved.id, saved.version, 2])
     assert.deepEqual(s.settings, { budget: "standard", stations: ["network", "oem", "dc", "compute"] })
     assert.deepEqual(s.teams.map((t) => [t.id, t.name, t.color]), saved.teams.map((t) => [t.id, t.name, t.color]), "the teams are kept")
@@ -961,7 +965,7 @@ test("older saves migrate too: retired tables and stray keys go, an old locked p
     ],
   })
   assert.equal(s.pins, undefined)
-  assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "seats", "settings", "teamSeq", "teams", "version"])
+  assert.deepEqual(Object.keys(s).sort(), ["clock", "id", "race", "readout", "recent", "seats", "settings", "sync", "teamSeq", "teams", "version"])
   assert.deepEqual(s.settings, { budget: "standard", stations: ["compute", "network", "oem"] }, "retired tables and the old session plan's minutes are gone")
   assert.equal(s.clock.status, "running", "a running timer carries on")
   assert.equal(s.clock.endsAt, endsAt)

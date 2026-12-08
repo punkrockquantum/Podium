@@ -159,7 +159,7 @@ for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${she
   const dir = await mkdtemp(join(tmpdir(), "podium launch "))
   const folder = join(dir, "Podium main (copy)")
   mkdirSync(folder)
-  for (const name of ["start.command", "server.mjs", "package.json", "public", "main-host.txt"]) if (existsSync(join(root, name))) cpSync(join(root, name), join(folder, name), { recursive: true })
+  for (const name of ["start.command", "server.mjs", "link.mjs", "package.json", "public", "main-host.txt"]) if (existsSync(join(root, name))) cpSync(join(root, name), join(folder, name), { recursive: true })
   const log = join(dir, "opened.txt")
   const port = await freePort()
   const env = { ...process.env, PATH: [fakeOpeners(dir, log), dirname(process.execPath), process.env.PATH].join(delimiter), PORT: String(port), DATA_DIR: join(dir, "data"), MAIN_HOST: "" }
@@ -178,7 +178,7 @@ for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${she
     assert.ok(existsSync(join(folder, "public", "index.html")) && (await fetch(url)).status === 200, "served from the folder with spaces")
     assert.match(output, /Starting Podium with v\d+/)
     assert.match(output, /Leave this window open while you play/)
-    assert.match(output, /\[podium\] .*(Not linked to a main host: results stay on this computer|Linked to the main host)/, "the window says whether this game is linked")
+    await until(() => /\[podium\] Not linked: results stay on this computer\./.test(output), `the window to say whether this game is linked (${output})`)
 
     const second = spawnSync(shell, [join(folder, "start.command")], { env, cwd: "/", encoding: "utf8", timeout: 20_000 })
     assert.equal(second.status, 0)
