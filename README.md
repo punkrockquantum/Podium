@@ -179,7 +179,7 @@ ladder and the latest results.
 | Driver | `/drive.html` (or `/drive.html?team=<id>`) | One member of each team, on the hub's iPad or a phone. No PIN: the first device to take a car's seat holds it. |
 | Host controls | `/host.html` | The **session host**, or a **Solutions Architect** (the host PIN plus their table). |
 | Projector | `/race.html` | The big screen: phase, countdown, the ladder, the latest results, the grid, the live race, the readouts. |
-| Team readout | `/race.html?team=t1` | One team's readout. The host controls list every link once the race has run. |
+| Team readout | `/race.html?team=<id>` | One team's readout. The host controls list every link once the race has run. |
 
 The old table ids `ai`, `storage` and `governance` show "This table is not in play" with links to
 the four tables.
@@ -213,6 +213,11 @@ screen:
 
 `/host.html` opens on a single masked field for the host PIN. Entering it opens one page of controls:
 
+- **Main host** (on a laptop, not on the hosted game): whether this computer is linked to a main
+  host and how the link is doing, with a field for the main host's address when `MAIN_HOST` and
+  `main-host.txt` set none. On a linked computer the panel leads to the main host's Host controls
+  and Projector, and the timer, the race, the teams, the budget level and Restart below are not
+  shown: they are the main host's ([Linked games](#linked-games-several-computers-one-event)).
 - **Timer:** **Start timer** (minutes, default 40), **Pause** / **Resume**, add or remove minutes,
   **Reset timer** (section 2).
 - **Race:** the **grid** (every team in ladder order with its car, whether it has entered, whether
