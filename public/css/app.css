@@ -976,3 +976,16 @@ body.touch-drive #miniMap { top: calc(86px + env(safe-area-inset-top, 0px)); bot
 .controls-pad.steer { left: 8px; bottom: 8px; width: 62px; height: 30px; background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.4); }
 .controls-pad.go { right: 8px; bottom: 34px; width: 46px; height: 34px; background: rgba(22, 163, 74, 0.8); border-radius: 8px 8px 0 0; }
 .controls-pad.brake { right: 8px; bottom: 8px; width: 46px; height: 26px; background: rgba(220, 38, 38, 0.8); border-radius: 0 0 8px 8px; font-size: 9px; }
+/* The car drawing where it stands beside words: the ladder, the grid, the hub, the podium, the readout. */
+.lane-car .f1-car { width: 76px; height: 30px; }
+.grid-chip b { display: flex; align-items: center; gap: 8px; }
+.hub-car { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.podium-car { display: grid; justify-items: center; }
+.readout-car .f1-car { margin: 4px 0; }
+.car-cell { display: flex; align-items: center; gap: 10px; }
+svg.cota .car-label text { font-family: inherit; }
+.tower div.crashed { outline: 2px solid var(--bad); }
+.tower div.crashed small { color: #fca5a5; font-weight: 800; }
+svg.cota .car-smoke { animation: car-smoke 0.5s ease-in-out infinite alternate; }
+@keyframes car-smoke { from { opacity: 0.35; } to { opacity: 0.85; } }
+@media (prefers-reduced-motion: reduce) { svg.cota .car-smoke { animation: none; } }

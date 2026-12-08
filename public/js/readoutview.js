@@ -4,6 +4,7 @@ import { boardThumb } from "./board.js"
 import { carBars } from "./carview.js"
 import { raceTime } from "./report.js"
 import { RACE_POINT_MULT } from "./raceday.js"
+import { carIcon, carMark } from "./f1car.js"
 
 const ordinal = (n) => (n ? `P${n}` : "—")
 
@@ -21,7 +22,7 @@ export function readoutCard(readout) {
     el("p", { class: "readout-summary", id: `summary-${team.id}` }, readout.summary),
     el("p", { class: "small muted readout-points" }, `${result.tablePoints} table points + ${result.racePoints} race points × ${RACE_POINT_MULT} = ${result.points} points.`),
     el("div", { class: "readout-car" },
-      el("div", {}, el("h3", {}, "The car you built"), el("p", { class: "readout-carline", id: `carline-${team.id}` }, readout.carLine)),
+      el("div", {}, el("h3", {}, "The car you built"), carIcon({ color: team.color, mark: carMark(team), width: 170, label: `${team.name}'s car` }), el("p", { class: "readout-carline", id: `carline-${team.id}` }, readout.carLine)),
       carBars(readout.car, { id: `car-${team.id}` })),
     el("div", { class: "thumbs", id: `thumbs-${team.id}` }, readout.boards.map(boardThumb)),
     readout.boards.some((b) => !b.finished) ? el("p", { class: "small muted" }, `Grey tables were not played, so they raced on ${WORDS.standardSetup.toLowerCase()}.`) : null,

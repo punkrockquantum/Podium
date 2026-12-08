@@ -1,11 +1,13 @@
 /** The podium graphic: 2nd left, 1st centre and highest, 3rd right, in team colours with the race time. */
 import { el } from "./ui.js"
 import { podium, raceTime } from "./report.js"
+import { carIcon, carMark } from "./f1car.js"
 
 const ORDINAL = { 1: "1st", 2: "2nd", 3: "3rd" }
 
 export function podiumGraphic(race) {
   const steps = podium(race).map((s) => el("div", { class: `podium-step p${s.place}`, "data-team": s.id },
+    el("div", { class: "podium-car" }, carIcon({ color: s.color, mark: carMark(s), width: 96, up: true, label: `${s.name}'s car` })),
     el("div", { class: "podium-name" }, el("i", { style: `background:${s.color}` }), s.name),
     el("div", { class: "podium-points" }, raceTime(s.time)),
     el("div", { class: "podium-block", style: `background:${s.color}` },

@@ -9,6 +9,7 @@ import { standings } from "/js/model.js"
 import { miniFit, verdictWord } from "/js/board.js"
 import { carFor } from "/js/car.js"
 import { miniBars } from "/js/carview.js"
+import { carIcon, carMark } from "/js/f1car.js"
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { briefView } from "/js/briefview.js"
 import { raceTime } from "/js/report.js"
@@ -172,7 +173,7 @@ function renderRace() {
           return el("tr", { "data-team": t.id },
             el("td", {}, el("b", {}, `P${row.position}`)),
             el("td", { class: "team-cell" }, el("i", { class: "swatch", style: `background:${t.color}` }), el("b", {}, t.name)),
-            el("td", {}, miniBars(carFor(t, s.settings.budget, s.settings.stations).values)),
+            el("td", { class: "car-cell" }, carIcon({ color: t.color, mark: carMark(t), width: 52 }), miniBars(carFor(t, s.settings.budget, s.settings.stations).values)),
             el("td", { class: t.entered ? "on-grid" : "muted" }, t.entered ? WORDS.onGrid : "Not yet: starts with the car it has"),
             el("td", { class: seat ? "on-grid" : "muted" }, seat ? "Driver ready" : "Autopilot"),
             el("td", { class: "team-admin-actions" }, seat ? button("Free seat", () => act("/api/host/seat", { team: t.id }, `${t.name}: the seat is free`), { small: true }) : null))

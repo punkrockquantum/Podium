@@ -12,6 +12,7 @@ import { lockedDials, tableResult, standings, betterSetup, millions } from "/js/
 import { phaseOf, phaseInfo, phaseRemainingMs } from "/js/session.js"
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
+import { carIcon, carMark } from "/js/f1car.js"
 import { el, clock, post, watchState, gameClock, installErrorLogging, instructionsButton, confirmDialog, qrImage, WORDS, button, stateBanner, patchSlot, replaceKeepingScroll, setText, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
 
 installErrorLogging("table")
@@ -328,7 +329,7 @@ function start() {
     if (state.race?.result) return null
     if (state.race) return el("div", { class: "hub-race entered", id: "hubRaceOn" }, el("span", { class: "grid-badge" }, "The race is on"), driveLink(team, seat ? "Watch or drive your car" : "Watch your car"))
     if (team.entered) return el("div", { class: "hub-race entered", id: "onGrid" },
-      el("span", { class: "grid-badge", id: "gridBadge" }, WORDS.onGrid),
+      el("div", { class: "hub-car" }, carIcon({ color: team.color, mark: carMark(team), width: 150, label: `${team.name}'s car` }), el("span", { class: "grid-badge", id: "gridBadge" }, WORDS.onGrid)),
       el("p", {}, seat ? "Your car has a driver. The host starts the race when the room is ready." : "One of you drives: tap Drive here, or use a phone. With no driver, the autopilot races your car."),
       carBars(car),
       el("div", { class: "actions" }, driveLink(team, WORDS.drive)),
@@ -337,7 +338,7 @@ function start() {
         el("p", { class: "drive-address", id: "driveAddress" }, "Or drive on a phone: scan this, or open ", el("b", {}, `${driveHost()}/drive.html`), " and tap your team.")))
     if (!s.done) return null
     return el("div", { class: "hub-race", id: "enterRace" },
-      el("h3", {}, "Your car so far"),
+      el("div", { class: "hub-car" }, carIcon({ color: team.color, mark: carMark(team), width: 150, label: `${team.name}'s car` }), el("h3", {}, "Your car so far")),
       carBars(car),
       el("p", { class: "muted" }, "Done as many tables as you can? Entering locks your car. Tables you have not finished stay on the standard setup."),
       el("button", { class: "btn go big-btn", id: "enterRaceBtn", onclick: enterRace }, WORDS.enterRace))
