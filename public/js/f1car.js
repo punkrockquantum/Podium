@@ -15,6 +15,8 @@
 export const CAR_LENGTH = 5.7
 export const CAR_WIDTH = 2.04
 export const CAR_VIEWBOX = "-3.05 -1.2 6.1 2.4"
+/** On the driver's screen a car is drawn this much larger than life, so that it reads on a phone. Contact between cars goes by nearly that size (physics.js). */
+export const DRIVE_SCALE = 1.35
 
 /** Both sides of a shape given as one side: the points out along the top, then mirrored back. */
 const mirrored = (half) => [...half, ...[...half].reverse().map(([x, y]) => [x, -y])]

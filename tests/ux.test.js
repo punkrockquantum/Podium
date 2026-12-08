@@ -127,7 +127,7 @@ test("the driver's page: arrow keys and thumb pads, no scrolling or zooming, the
   assert.ok(!/WebSocket|EventSource/.test(drive + read("public/js/raceview.js") + read("server.mjs")), "plain HTTP requests only")
   assert.ok(!/Math\.random/.test(read("public/js/physics.js") + read("public/js/car.js") + read("public/js/raceday.js") + read("public/js/track.js")), "nothing in the race is random")
   const server = read("server.mjs")
-  assert.match(server, /import \{ buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, START_LEAD_MS, DROP_S \} from "\.\/public\/js\/raceday\.js"/, "the server judges the race with the same modules")
+  assert.match(server, /import \{ buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, [A-Z_, ]+\} from "\.\/public\/js\/raceday\.js"/, "the server judges the race with the same modules")
 
   /* One drawing of the car, in code, for every screen: no image files, no real team. */
   const car = read("public/js/f1car.js")

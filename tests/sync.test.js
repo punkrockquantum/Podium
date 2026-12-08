@@ -1166,7 +1166,7 @@ test("standalone is unchanged: a game that is not linked asks nobody anything, k
     assert.equal((await ask(app, `/api/teams/${team.id}/enter`, {})).status, 200)
     assert.equal((await ask(app, `/api/teams/${team.id}/seat`, { action: "claim" })).status, 200)
     assert.equal((await hostDo(app, "/api/host/race")).status, 200)
-    assert.equal((await ask(app, "/api/race/live")).json.cars.length, 1, "it runs its own race")
+    assert.deepEqual((await ask(app, "/api/race/live")).json.cars.map((c) => (c.id === team.id ? "team" : c.id)), ["team", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11"], "it runs its own race, with its own computer cars")
     assert.equal((await hostDo(app, "/api/host/unrace")).status, 200)
     assert.equal((await hostDo(app, "/api/host/reset")).status, 200)
     assert.deepEqual(app.getState().sync, { host: "", via: "", game: null, full: true, queue: [], moved: {}, notes: [], refs: {}, gone: [] })

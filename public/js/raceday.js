@@ -37,21 +37,24 @@ export const COMPUTER_MIN = 2
 export const FRONT_TEAMS = 3
 /**
  * The computer cars: invented teams, a number each, a muted livery, and how each likes to drive
- * (`share` of the racing line, `bias` metres to one side of it). No real team is meant by any of them.
+ * (`share` of the racing line, and `wide` metres to its own side of it: the grid is two files, and
+ * each computer car keeps to the side it started on). No real team is meant by any of them.
  */
+/** Each computer car leaves its slot this many seconds after the car in the slot ahead could: a field that gets away in order, not on top of itself. */
+export const REACTION_S = 0.12
 export const COMPUTER_CARS = Object.freeze([
-  { name: "Biscuit Tin GP", number: 52, color: "#8b95a7", share: 0.66, bias: 0.3 },
-  { name: "Turnip Racing", number: 57, color: "#a2917f", share: 0.61, bias: -0.4 },
-  { name: "Lawnmower GP", number: 61, color: "#7f9a8b", share: 0.72, bias: 0.2 },
-  { name: "Soggy Bottom", number: 64, color: "#9887a6", share: 0.6, bias: 0.5 },
-  { name: "Plan B Racing", number: 68, color: "#8f9c7c", share: 0.7, bias: -0.3 },
-  { name: "Spare Parts", number: 73, color: "#a78d8d", share: 0.63, bias: -0.5 },
-  { name: "Wobbly Wheel", number: 76, color: "#7d93a8", share: 0.58, bias: 0.4 },
-  { name: "Gravel Hunters", number: 79, color: "#a89c84", share: 0.7, bias: 0 },
-  { name: "Late Brakers", number: 82, color: "#88a09c", share: 0.68, bias: -0.2 },
-  { name: "Bold Strategy", number: 86, color: "#a08a9b", share: 0.62, bias: 0.1 },
-  { name: "Pit Lane Pigeons", number: 91, color: "#9aa0a8", share: 0.71, bias: 0.4 },
-  { name: "Teapot Racing", number: 95, color: "#93907d", share: 0.59, bias: -0.1 },
+  { name: "Biscuit Tin GP", number: 52, color: "#8b95a7", share: 0.66, wide: 1.5 },
+  { name: "Turnip Racing", number: 57, color: "#a2917f", share: 0.61, wide: 1.35 },
+  { name: "Lawnmower GP", number: 61, color: "#7f9a8b", share: 0.72, wide: 1.6 },
+  { name: "Soggy Bottom", number: 64, color: "#9887a6", share: 0.6, wide: 1.45 },
+  { name: "Plan B Racing", number: 68, color: "#8f9c7c", share: 0.7, wide: 1.3 },
+  { name: "Spare Parts", number: 73, color: "#a78d8d", share: 0.63, wide: 1.55 },
+  { name: "Wobbly Wheel", number: 76, color: "#7d93a8", share: 0.58, wide: 1.4 },
+  { name: "Gravel Hunters", number: 79, color: "#a89c84", share: 0.7, wide: 1.65 },
+  { name: "Late Brakers", number: 82, color: "#88a09c", share: 0.68, wide: 1.35 },
+  { name: "Bold Strategy", number: 86, color: "#a08a9b", share: 0.62, wide: 1.5 },
+  { name: "Pit Lane Pigeons", number: 91, color: "#9aa0a8", share: 0.71, wide: 1.4 },
+  { name: "Teapot Racing", number: 95, color: "#93907d", share: 0.59, wide: 1.6 },
 ])
 /** Their pace, as all four attributes at once: from a little slower than the standard car to about the reference build (four tables in the zone, no upgrades), which still beats them all. */
 export const COMPUTER_PACE = Object.freeze([0.994, 1.037])
@@ -86,7 +89,7 @@ export function computerCars(count, seed = 0) {
   const [slow, fast] = COMPUTER_PACE
   return pool.slice(0, Math.min(count, pool.length)).map((c, i, all) => {
     const pace = Math.round((fast - ((fast - slow) * i) / Math.max(1, all.length - 1)) * 1000) / 1000
-    return { id: `n${i + 1}`, npc: true, name: c.name, number: c.number, color: c.color, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, share: c.share, bias: c.bias }
+    return { id: `n${i + 1}`, npc: true, name: c.name, number: c.number, color: c.color, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, share: c.share, bias: c.wide }
   })
 }
 
@@ -111,7 +114,9 @@ export function buildGrid(state, seed = 0) {
   const places = rest.length + computers.length
   const teamAt = new Set(rest.map((_, j) => Math.floor(((j + 0.5) * places) / rest.length)))
   const mixed = Array.from({ length: places }, (_, i) => (teamAt.has(i) ? rest.shift() : computers.shift()))
-  return [...front, ...mixed].map((g, i) => ({ ...g, slot: i + 1 }))
+  /* A computer car keeps to its own side of the grid (odd slots are on the left), and gets away a moment after the slot ahead. */
+  const placed = (g, slot) => (g.npc ? { ...g, slot, bias: (slot % 2 ? 1 : -1) * Math.abs(g.bias), hold: Math.round(REACTION_S * (slot - 1) * 100) / 100 } : { ...g, slot })
+  return [...front, ...mixed].map((g, i) => placed(g, i + 1))
 }
 
 /** A grid entry's autopilot run: where it is every quarter second from lights out, and when it finishes. */

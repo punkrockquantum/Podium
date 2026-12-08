@@ -16,7 +16,7 @@ import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
 import { runningOrder, timelineFor, teamsOnly, beatLine, LIGHTS } from "/js/raceday.js"
 import { raceTime } from "/js/report.js"
-import { drawCar, carMark, carIcon } from "/js/f1car.js"
+import { drawCar, carMark, carIcon, DRIVE_SCALE } from "/js/f1car.js"
 import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, patchSlot, setText, qrImage, WORDS, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
 
 installErrorLogging("driver")
@@ -35,8 +35,6 @@ const WATCH_MS = 300
 /** If the page falls this far behind the race clock (a hidden tab), the autopilot drives the gap, as the server's does. */
 const CATCH_UP_S = 0.5
 const KMH = 3.6
-/** Cars are drawn a little larger than life, so a thumb-sized car is easy to follow on a phone. */
-const CAR_SCALE = 1.35
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x))
 
@@ -325,6 +323,7 @@ function spot(dist, lat) {
  */
 let field = []
 let fieldKey = ""
+let fieldAt = 0
 let focus = null
 function buildField() {
   const key = practising ? `practice:${teamId}` : `race:${state.race?.startsAt}:${state.race?.grid.length}`
@@ -332,7 +331,7 @@ function buildField() {
   fieldKey = key
   const t = team()
   const grid = practising ? [{ id: teamId, name: t?.name || "", color: t?.color || "#e10600", slot: 1, car: null, hold: 0 }] : state.race?.grid || []
-  field = grid.map((g) => ({ g, id: g.id, me: g.id === teamId, mark: carMark(g), d: -g.slot * GRID_GAP_M, lat: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, v: 0, f: null, mode: "a", crashed: false, yaw: 0, steer: 0, braking: false, line: null }))
+  field = grid.map((g) => ({ g, id: g.id, me: g.id === teamId, mark: carMark(g), d: -g.slot * GRID_GAP_M, lat: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, v: 0, f: null, mode: "a", crashed: false, yaw: 0, steer: 0, braking: false, line: null, base: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, shift: 0, want: 0, wasLat: 0, wasD: 0, auto: false }))
   focus = field.find((c) => c.me) || field[0] || null
 }
 
@@ -349,7 +348,11 @@ function nextLine() {
 function updateField(now) {
   buildField()
   const age = snap ? Math.min(0.8, Math.max(0, (now - snap.now) / 1000)) : 0
-  for (const c of field) {
+  /* How far a car may be moved over in one frame: five metres a second. */
+  const slide = clamp((now - fieldAt) / 1000, 0, 0.1) * 5
+  fieldAt = now
+  for (let i = 0; i < field.length; i++) {
+    const c = field[i]
     if (mine && c.me && (driving() || practising)) {
       c.d = mine.dist
       c.lat = mine.lat
@@ -360,37 +363,77 @@ function updateField(now) {
       c.crashed = mine.crash > 0
       c.braking = INPUT.brake > 0 || (INPUT.throttle === 0 && mine.v > 1)
       c.mode = "d"
+      c.auto = false
       continue
     }
+    c.wasLat = c.lat
+    c.wasD = c.d
+    c.want = c.base
+    let own = false
     if (c.g.npc && c.line) {
       /* A computer car is exactly where its run puts it at this moment of the race: no need to wait to be told. */
       const t = raceT()
-      const before = c.lat
-      const was = c.d
       c.d = distanceAt(c.line, t)
-      c.lat = lateralAt(c.line, t)
+      c.base = lateralAt(c.line, t)
       const speed = (distanceAt(c.line, t + 0.25) - c.d) / 0.25
-      c.yaw = c.d - was > 0.05 ? clamp((c.lat - before) / (c.d - was), -0.5, 0.5) : 0
       c.braking = speed < c.v - 0.1
       c.v = speed
       c.f = c.line.finishT !== null && t >= c.line.finishT ? c.line.finishT : null
-      continue
+    } else {
+      const s = snap?.cars?.find((x) => x.id === c.id)
+      if (!s) continue
+      const target = s.f !== null ? RACE_M : Math.min(RACE_M, s.d + s.v * Math.min(1, s.m === "d" ? age + Math.max(0, snap.t - (s.at ?? snap.t)) : age))
+      c.d = Math.abs(target - c.d) > 60 ? target : c.d + (target - c.d) * 0.25
+      /* Across the road: where its driver says it is, or where its autopilot run has it at that distance. */
+      own = s.l !== undefined
+      const side = own ? s.l : c.line ? lateralAt(c.line, timeAt(c.line, c.d)) : c.base
+      c.base += (side - c.base) * 0.25
+      c.braking = s.v < c.v - 0.4
+      c.v = s.v
+      c.f = s.f
+      c.mode = s.m
+      c.crashed = Boolean(s.x)
     }
-    const s = snap?.cars?.find((x) => x.id === c.id)
-    if (!s) continue
-    const target = s.f !== null ? RACE_M : Math.min(RACE_M, s.d + s.v * Math.min(1, s.m === "d" ? age + Math.max(0, snap.t - (s.at ?? snap.t)) : age))
-    const was = c.d
-    c.d = Math.abs(target - c.d) > 60 ? target : c.d + (target - c.d) * 0.25
-    /* Across the road: where its driver says it is, or where its autopilot run has it at that distance. */
-    const side = s.l !== undefined ? s.l : c.line ? lateralAt(c.line, timeAt(c.line, c.d)) : c.lat
-    const before = c.lat
-    c.lat += (side - c.lat) * 0.25
-    c.yaw = c.d - was > 0.05 ? clamp((c.lat - before) / (c.d - was), -0.5, 0.5) : 0
-    c.braking = s.v < c.v - 0.4
-    c.v = s.v
-    c.f = s.f
-    c.mode = s.m
-    c.crashed = Boolean(s.x)
+    c.auto = !own && c.f === null
+    c.want = c.base
+  }
+  /* Cars on autopilot make room for each other on this screen; then each is drawn where that leaves it. */
+  makeRoom()
+  for (let i = 0; i < field.length; i++) {
+    const c = field[i]
+    if (mine && c.me && (driving() || practising)) continue
+    c.shift += clamp((c.auto ? c.want - c.base : 0) - c.shift, -slide, slide)
+    c.lat = c.base + c.shift
+    c.yaw = c.d - c.wasD > 0.05 ? clamp((c.lat - c.wasLat) / (c.d - c.wasD), -0.5, 0.5) : 0
+  }
+}
+
+/**
+ * Cars on autopilot each follow their own line and know nothing of one another, so two of them can
+ * want the same piece of road. On this screen they make room: cars that would be drawn in each
+ * other are moved apart, each staying on the side of the other it is already on, as far as the
+ * road goes, and they come back to their lines when they are clear. Only cars on autopilot do
+ * this, and only for each other: they never move for a driver, whose car goes by contact() instead.
+ * Sets each car's `want`: where across the road it should be drawn.
+ */
+const BESIDE_M = BASE.carWidth + 0.2
+const NOSE_TO_TAIL_M = BASE.carLength + 1
+const SIDE_ROOM_M = ROAD_HALF_M - 0.4
+function makeRoom() {
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 1; i < field.length; i++) {
+      const a = field[i]
+      if (!a.auto) continue
+      for (let j = 0; j < i; j++) {
+        const b = field[j]
+        if (!b.auto || Math.abs(roadGap(a.d, b.d)) >= NOSE_TO_TAIL_M) continue
+        const side = a.lat === b.lat ? 1 : Math.sign(a.lat - b.lat)
+        const short = BESIDE_M - (a.want - b.want) * side
+        if (short <= 0) continue
+        a.want = clamp(a.want + (side * short) / 2, -SIDE_ROOM_M, SIDE_ROOM_M)
+        b.want = clamp(b.want - (side * short) / 2, -SIDE_ROOM_M, SIDE_ROOM_M)
+      }
+    }
   }
 }
 
@@ -616,7 +659,7 @@ function draw(now) {
       /* A crashed car spins where it stopped, unless motion is to be kept calm. */
       const spin = c.crashed && !calm ? (c === me && mine ? (1 - mine.crash / BASE.crashS) * Math.PI * 3 : (now / 160) % (Math.PI * 2)) : 0
       g.rotate(p.heading - c.yaw + spin)
-      g.scale(CAR_SCALE, CAR_SCALE)
+      g.scale(DRIVE_SCALE, DRIVE_SCALE)
       drawCar(g, { color: c.g.color, mark: c.mark, steer: c.steer, braking: c.braking, damaged: c === me && Boolean(mine?.damaged), outline: c === me })
       if (c.crashed) {
         g.fillStyle = "rgba(190,190,190,0.5)"

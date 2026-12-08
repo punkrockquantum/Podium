@@ -66,8 +66,8 @@ export const BASE = Object.freeze({
   damageGrip: 0.94, // share of grip left with a damaged front wing, to the end of the race
   reverseV: 5, // m/s backwards, from a standstill with the brake held
   reverseAccel: 7, // m/s² towards that
-  carLength: 5, // metres: two cars closer than this along the road, and
-  carWidth: 1.9, // closer than this across it, are touching
+  carLength: 7.2, // metres: two cars closer than this along the road, and
+  carWidth: 2.5, // closer than this across it, are touching (a little inside the car as the driver's screen draws it)
   startGraceS: 4, // seconds after a car may leave the grid during which no other car can touch it
   hitV: 12, // m/s: driving into the back of a car this much faster than it is a crash; slower is a touch
   heavyHitV: 25, // m/s: and this much faster damages the front wing

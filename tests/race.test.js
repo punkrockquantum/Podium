@@ -9,9 +9,10 @@ import * as C from "../public/js/catalog.js"
 import { allBoards, tableResult } from "../public/js/model.js"
 import { TRACK, LAP_M, SPACING_M, ROAD_HALF_M, KERB_M, WALL_M, RACING, indexAt, pointAt, along, bendOf, computeRacingLine } from "../public/js/track.js"
 import { RACING_LINE } from "../public/js/line.js"
+import { CAR_LENGTH, CAR_WIDTH, DRIVE_SCALE } from "../public/js/f1car.js"
 import { BASE, DT, RACE_LAPS, RACE_M, GRID_GAP_M, GRID_LAT_M, carSetup, createCar, step, crash, contact, surfaceAt, autopilot, perfect, simulate, distanceAt, lateralAt, timeAt, brakeCue, topSpeed } from "../public/js/physics.js"
 import { ATTRIBUTES, attributeFor, carFor, carLine, startHold, ZONE_PCT, OFF_PCT_MAX, BREACH_PCT } from "../public/js/car.js"
-import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, runningOrder, computerCars, computerCount, teamsOnly, beatLine, COMPUTER_CARS, COMPUTER_PACE, GRID_SIZE, COMPUTER_MIN, FRONT_TEAMS, POINTS, START_LEAD_MS, LIGHTS, DROP_S, FINISH_GRACE_S, CEILING_PACE, CEILING_M } from "../public/js/raceday.js"
+import { buildGrid, timelineFor, carAt, reportProblem, raceOver, classify, runningOrder, computerCars, computerCount, teamsOnly, beatLine, COMPUTER_CARS, COMPUTER_PACE, GRID_SIZE, COMPUTER_MIN, FRONT_TEAMS, REACTION_S, POINTS, START_LEAD_MS, LIGHTS, DROP_S, FINISH_GRACE_S, CEILING_PACE, CEILING_M } from "../public/js/raceday.js"
 import { podium, readoutFor } from "../public/js/report.js"
 import { GOOD, IDS, pick, finishedAt } from "./routes.js"
 
@@ -392,7 +393,9 @@ test("contact between cars is decided for the car that is driven: a touch costs 
   const racing = (dist, lat = 0, v = 0) => Object.assign(createCar(), { dist, lat, v, t: 30 })
   const ahead = (dist, lat = 0, v = 0, crashed = false) => ({ dist, lat, v, crashed })
   const frozen = (other) => JSON.stringify(other)
-  assert.ok(BASE.carLength > 4 && BASE.carLength < 6 && BASE.carWidth > 1.6 && BASE.carWidth < 2.2, "a car is about five metres by two")
+  /* Two cars touch when they are closer than the car is long and wide: a little inside the car as the driver's screen draws it, so what looks like a touch is one. */
+  for (const [box, drawn] of [[BASE.carLength, CAR_LENGTH * DRIVE_SCALE], [BASE.carWidth, CAR_WIDTH * DRIVE_SCALE]]) assert.ok(box <= drawn && box >= drawn * 0.88, `${box} m against ${drawn.toFixed(2)} m drawn`)
+  assert.ok(GRID_GAP_M > BASE.carLength && 2 * GRID_LAT_M > BASE.carWidth, "cars on the grid do not touch")
 
   /* Clear of each other: nothing. */
   for (const [dd, dl] of [[BASE.carLength + 0.1, 0], [-BASE.carLength - 0.1, 0], [0, BASE.carWidth + 0.1], [3, -BASE.carWidth - 0.1], [200, 0]]) {
@@ -403,7 +406,7 @@ test("contact between cars is decided for the car that is driven: a touch costs 
 
   /* A light touch on the car ahead: this car drops in behind it, a little slower, and the car ahead knows nothing of it. */
   const touch = racing(BACK_STRAIGHT, 0.3, 58)
-  const slower = ahead(BACK_STRAIGHT + 4.2, 0, 50)
+  const slower = ahead(BACK_STRAIGHT + BASE.carLength - 0.8, 0, 50)
   const before = frozen(slower)
   assert.equal(contact(touch, slower), 1)
   assert.equal(touch.v, 50 - BASE.touchLoss, "it loses its extra speed and a little more")
@@ -423,56 +426,56 @@ test("contact between cars is decided for the car that is driven: a touch costs 
   assert.equal(wreck.damaged, true, "a very heavy one costs the front wing as well")
   /* No contact with a car that is being recovered, in either direction; then a grace period before it can be touched again. */
   assert.equal(contact(hit, ahead(hit.dist + 2, 0, 0)), 0, "a crashed car cannot hit anything")
-  assert.equal(contact(racing(BACK_STRAIGHT, 0, 70), ahead(BACK_STRAIGHT + 3, 0, 0, true)), 0, "and a car that has crashed is not there to be hit")
+  assert.equal(contact(racing(BACK_STRAIGHT, 0, 70), ahead(BACK_STRAIGHT + 5, 0, 0, true)), 0, "and a car that has crashed is not there to be hit")
   run(hit, standard, IDLE, BASE.crashS + DT)
   assert.deepEqual([hit.crash, hit.grace > BASE.graceS - 0.1], [0, true], "back on the track, with a moment's grace")
   hit.v = 30
-  assert.equal(contact(hit, ahead(hit.dist + 3, hit.lat, 0)), 0, "during the grace nothing touches it")
+  assert.equal(contact(hit, ahead(hit.dist + 5, hit.lat, 0)), 0, "during the grace nothing touches it")
   run(hit, standard, IDLE, BASE.graceS + DT)
   hit.v = 30
-  assert.equal(contact(hit, ahead(hit.dist + 3, hit.lat, 25)), 1, "after it, contact counts again")
+  assert.equal(contact(hit, ahead(hit.dist + 5, hit.lat, 25)), 1, "after it, contact counts again")
   /* The start: nobody can be touched for the first seconds, counted from when the car may leave its slot. */
   assert.equal(BASE.startGraceS, 4)
-  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 3.9 }), ahead(13, 0, 5)), 0)
-  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 4.1 }), ahead(13, 0, 5)), 2)
-  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 5, hold: 1.5 }), ahead(13, 0, 5)), 0, "a car held by a start penalty gets its grace from when it is let go")
-  assert.equal(contact(Object.assign(racing(RACE_M, 0, 30), { finished: true }), ahead(RACE_M + 2, 0, 5)), 0, "a finished car is out of it")
+  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 3.9 }), ahead(15, 0, 5)), 0)
+  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 4.1 }), ahead(15, 0, 5)), 2)
+  assert.equal(contact(Object.assign(racing(10, 0, 30), { t: 5, hold: 1.5 }), ahead(15, 0, 5)), 0, "a car held by a start penalty gets its grace from when it is let go")
+  assert.equal(contact(Object.assign(racing(RACE_M, 0, 30), { finished: true }), ahead(RACE_M + 5, 0, 5)), 0, "a finished car is out of it")
 
   /* Alongside: leaning on the other car pushes this one back off it and scrubs its speed for as long as it leans. */
-  const lean = Object.assign(racing(BACK_STRAIGHT, 1.5, 60), { yaw: -0.2 })
+  const lean = Object.assign(racing(BACK_STRAIGHT, BASE.carWidth - 0.4, 60), { yaw: -0.2 })
   const beside = ahead(BACK_STRAIGHT + 1, 0, 60)
   assert.equal(contact(lean, beside), 1)
   assert.ok(Math.abs(lean.lat - BASE.carWidth) < 1e-9 && lean.yaw === 0, "it is put back beside the other car, pointing along the road")
   assert.ok(Math.abs(lean.v - (60 - BASE.rubDrag * DT)) < 1e-9)
   assert.equal(frozen(beside), frozen(ahead(BACK_STRAIGHT + 1, 0, 60)))
-  const rubbing = Object.assign(racing(BACK_STRAIGHT, 1.95, 60), { yaw: 0 })
+  const rubbing = Object.assign(racing(BACK_STRAIGHT, BASE.carWidth + 0.05, 60), { yaw: 0 })
   let touches = 0
   for (let i = 0; i < 60; i++) {
     step(rubbing, standard, hands(1, 0, -1))
     touches += contact(rubbing, ahead(rubbing.dist, 0, rubbing.v)) ? 1 : 0
   }
-  const free = run(Object.assign(racing(BACK_STRAIGHT, 1.95, 60), { yaw: 0 }), standard, GO, 1)
+  const free = run(Object.assign(racing(BACK_STRAIGHT, BASE.carWidth + 0.05, 60), { yaw: 0 }), standard, GO, 1)
   assert.ok(touches > 20 && rubbing.lat >= BASE.carWidth - 0.2, `steering into a car alongside does not get through it (${touches} touches, ${rubbing.lat.toFixed(2)} m)`)
   assert.ok(rubbing.v < free.v - 3, `and leaning on it for a second costs speed (${rubbing.v.toFixed(1)} against ${free.v.toFixed(1)} m/s)`)
   /* A car drifting into this one from the side moves it over without a penalty. */
-  const squeezed = racing(BACK_STRAIGHT, 1.2, 60)
+  const squeezed = racing(BACK_STRAIGHT, BASE.carWidth - 0.7, 60)
   assert.equal(contact(squeezed, beside), 0)
   assert.deepEqual([squeezed.v, Math.round(squeezed.lat * 100) / 100], [60, BASE.carWidth])
 
   /* Run into from behind by a faster car: nothing is lost; this car is moved out of its way while there is road. */
   const slow = racing(BACK_STRAIGHT, 0.4, 40)
-  const quicker = ahead(BACK_STRAIGHT - 4, 0, 60)
+  const quicker = ahead(BACK_STRAIGHT - 6, 0, 60)
   assert.equal(contact(slow, quicker), 1)
   assert.deepEqual([slow.v, slow.dist, slow.crashes], [40, BACK_STRAIGHT, 0], "it is not this driver's doing")
   assert.ok(slow.lat > 0.4 && slow.lat < 0.5, "it is eased aside, away from the car behind")
   const edge = racing(BACK_STRAIGHT, ROAD_HALF_M - 0.5, 40)
-  contact(edge, ahead(BACK_STRAIGHT - 4, ROAD_HALF_M - 1.5, 60))
+  contact(edge, ahead(BACK_STRAIGHT - 6, ROAD_HALF_M - 1.5, 60))
   assert.equal(edge.lat, ROAD_HALF_M - 0.5, "but never off the road")
-  assert.equal(contact(racing(BACK_STRAIGHT, 0, 60), ahead(BACK_STRAIGHT - 4, 0, 40)), 0, "a slower car behind is just being left behind")
+  assert.equal(contact(racing(BACK_STRAIGHT, 0, 60), ahead(BACK_STRAIGHT - 6, 0, 40)), 0, "a slower car behind is just being left behind")
 
   /* Cars a lap apart are on the same piece of road. */
-  assert.equal(contact(racing(BACK_STRAIGHT + LAP_M, 0, 70), ahead(BACK_STRAIGHT + 3, 0, 30)), 2, "a backmarker can be hit")
-  assert.equal(contact(racing(5, 0, 55), ahead(LAP_M * 2 + 8.5, 0, 50)), 1)
+  assert.equal(contact(racing(BACK_STRAIGHT + LAP_M, 0, 70), ahead(BACK_STRAIGHT + 5, 0, 30)), 2, "a backmarker can be hit")
+  assert.equal(contact(racing(5, 0, 55), ahead(LAP_M * 2 + 5 + BASE.carLength - 1.5, 0, 50)), 1)
 
   /* A whole race in traffic: a driver stuck behind a slower car on the same line is held up by it, and still finishes. */
   const leader = simulate(carSetup({ aero: 0.97, power: 0.97 }), { slot: 1 })
@@ -598,6 +601,12 @@ test("the grid is the ladder, and every car has an autopilot run that follows fr
   assert.deepEqual(grid.map((g) => g.slot), grid.map((_, i) => i + 1))
   assert.deepEqual(Object.keys(grid[0]).sort(), ["car", "color", "done", "hold", "id", "name", "points", "seconds", "slot"])
   assert.deepEqual(Object.keys(grid[3]).sort(), ["bias", "car", "color", "hold", "id", "name", "npc", "number", "share", "slot"], "a computer car is a grid entry too, with its line")
+  /* The grid is two files, and a computer car keeps to its own side of the racing line; each gets away a moment after the slot ahead could, so the field leaves in order. */
+  for (const g of grid.filter((x) => x.npc)) {
+    assert.ok(Math.sign(g.bias) === (g.slot % 2 ? 1 : -1) && Math.abs(g.bias) >= 1.3 && Math.abs(g.bias) <= 1.7, `${g.name} in slot ${g.slot} keeps ${g.bias} m to its side`)
+    assert.equal(g.hold, Math.round(REACTION_S * (g.slot - 1) * 100) / 100)
+  }
+  assert.ok(REACTION_S > 0.05 && REACTION_S < 0.2)
   assert.deepEqual(grid[7].car, { aero: 1, power: 1, consistency: 1, pitwall: 1 })
   assert.equal(grid[2].hold, 1.5, "a breach is held at the start")
   assert.ok(grid[0].car.power > grid[1].car.power, "the upgrade is in the car")
@@ -747,7 +756,7 @@ test("computer cars fill the grid to twelve: invented names, a pace from a littl
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.color.slice(i, i + 2), 16))
     assert.ok(/^#[0-9a-f]{6}$/.test(c.color) && Math.max(r, g, b) - Math.min(r, g, b) < 60, `${c.name}'s livery is muted`)
     assert.ok(!C.TEAM_COLORS.includes(c.color))
-    assert.ok(c.share >= 0.5 && c.share <= 0.8 && Math.abs(c.bias) <= 0.5, "each has its own line, on the road")
+    assert.ok(c.share >= 0.5 && c.share <= 0.8 && c.wide >= 1.3 && c.wide <= 1.7, "each has its own line, on the road")
   }
 
   /* The same start time gives the same cars; another race gives others. */
@@ -765,7 +774,7 @@ test("computer cars fill the grid to twelve: invented names, a pace from a littl
   assert.deepEqual(paces, [...paces].sort((a, b) => b - a))
   assert.ok(cars.every((c) => new Set(Object.values(c.car)).size === 1))
   const reference = simulate(carSetup(carFor({ choices: GOOD }).values))
-  const spread = COMPUTER_CARS.flatMap((c) => COMPUTER_PACE.map((pace) => faster(timelineFor({ ...c, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, slot: 1 }))))
+  const spread = COMPUTER_CARS.flatMap((c) => [1, -1].flatMap((side) => COMPUTER_PACE.map((pace) => faster(timelineFor({ ...c, bias: side * c.wide, car: { aero: pace, power: pace, consistency: pace, pitwall: pace }, hold: 0, slot: 1 })))))
   const slowest = spread.filter((_, i) => i % 2 === 0)
   const fastest = spread.filter((_, i) => i % 2 === 1)
   console.log(`[race] computer cars, from pole: slowest ${Math.min(...slowest).toFixed(2)}% to ${Math.max(...slowest).toFixed(2)}%, fastest ${Math.min(...fastest).toFixed(2)}% to ${Math.max(...fastest).toFixed(2)}% against the standard car (reference build ${faster(reference).toFixed(2)}%)`)
@@ -774,7 +783,7 @@ test("computer cars fill the grid to twelve: invented names, a pace from a littl
   for (const c of cars) {
     const line = timelineFor({ ...c, slot: 6 })
     assert.equal(line.offs + line.crashes, 0, `${c.name} stays on the road`)
-    assert.ok(Math.max(...line.lats.map(Math.abs)) <= ROAD_HALF_M - 1)
+    assert.ok(Math.max(...line.lats.map(Math.abs)) <= ROAD_HALF_M - 0.5, `${c.name} keeps off the kerbs (${Math.max(...line.lats.map(Math.abs)).toFixed(2)} m)`)
     assert.deepEqual(timelineFor(JSON.parse(JSON.stringify({ ...c, slot: 6 }))), line, "a saved computer car gives the same run again")
   }
   const [a, b] = [timelineFor({ ...cars[0], slot: 6 }), timelineFor({ ...cars[1], slot: 6 })]

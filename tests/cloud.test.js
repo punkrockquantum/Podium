@@ -17,7 +17,7 @@ import { createApp, fileStore, blankState, DEFAULT_PINS } from "../server.mjs"
 import { nodeRequest, respond } from "../cloud/adapter.mjs"
 import { durableStore, STATE_KEY } from "../cloud/store.mjs"
 import { createCloudGame, gameEnv } from "../cloud/game.mjs"
-import { timelineFor } from "../public/js/raceday.js"
+import { timelineFor, teamsOnly, computerCars } from "../public/js/raceday.js"
 import { carSetup, createCar, step, perfect, RACE_M } from "../public/js/physics.js"
 import { pick } from "./routes.js"
 
@@ -274,15 +274,18 @@ test("a short autopilot race through the adapter: started with the PIN, read liv
   assert.equal(started.status, 200)
   assert.equal(kv.writes, writes + 1, "the grid and the start are saved, in that request")
   const saved = JSON.parse(kv.get(STATE_KEY)).race
-  assert.deepEqual(saved.grid.map((g) => g.id), ["t2", "t1", "t3"], "the ladder is the grid")
+  assert.deepEqual(teamsOnly(saved.grid).map((g) => g.id), ["t2", "t1", "t3"], "the ladder is the grid")
+  assert.deepEqual(saved.grid.slice(3).map(({ slot, hold, bias, ...g }) => g), computerCars(9, saved.startsAt).map(({ hold, bias, ...g }) => g), "nine computer cars fill it, chosen by the start time and saved with it")
   assert.equal(saved.result, null)
   const finish = Object.fromEntries(saved.grid.map((g) => [g.id, Math.round(timelineFor(g).finishT * 1000) / 1000]))
   const expected = Object.keys(finish).sort((a, b) => finish[a] - finish[b])
-  assert.equal(expected.at(-1), "t3", "the standard car is the slowest")
+  assert.equal(expected.filter((id) => id.startsWith("t")).at(-1), "t3", "the standard car is the slowest of the teams'")
 
   /* The lights, then the race: read a few times a second, never saved. */
   const lights = (await get(game, "/api/race/live")).json
-  assert.deepEqual(lights.cars.map((c) => [c.d, c.v, c.m]), [[-8, 0, "a"], [-16, 0, "a"], [-24, 0, "a"]])
+  assert.deepEqual(lights.cars.map((c) => [c.d, c.v, c.m]), saved.grid.map((g) => [-8 * g.slot, 0, "a"]), "twelve cars on their slots")
+  /* Every car's run is worked out during the lights, two a request. */
+  for (let i = 0; i < 6; i++) await get(game, "/api/race/live")
   const move = (target, seconds) => { target.app.getState().race.startsAt -= Math.round(seconds * 1000) }
   move(game, 8 + 45)
   const mid = (await get(game, "/api/race/live")).json
@@ -298,12 +301,18 @@ test("a short autopilot race through the adapter: started with the PIN, read liv
   const after = (await get(woken, "/api/race/live")).json
   assert.equal(after.done, false)
   for (const c of after.cars.slice(0, 2)) assert.ok(Math.abs(c.d - mid.cars.find((x) => x.id === c.id).d - c.v * ((after.now - mid.now) / 1000)) < 25, "the cars are where they would have been")
+  /* The computer cars' runs are worked out again from the saved grid, two a request: the same race, to the metre. */
+  for (let i = 0; i < 6; i++) await get(woken, "/api/race/live")
+  const settled = (await get(woken, "/api/race/live")).json
+  for (const c of settled.cars) assert.ok(Math.abs(c.d - mid.cars.find((x) => x.id === c.id).d - c.v * ((settled.now - mid.now) / 1000)) < 25, `${c.id} is where it would have been`)
   move(woken, 120)
   for (let i = 0; i < 3; i++) await get(woken, "/api/state")
   const done = (await get(woken, "/api/state")).json
   assert.ok(done.race.result, "the race classifies after the eviction")
-  assert.deepEqual(done.race.result.classification.map((r) => [r.id, r.position, r.laps, r.driver, r.time]), expected.map((id, i) => [id, i + 1, 3, false, finish[id]]), "every car at its autopilot time, in that order")
+  assert.deepEqual(done.race.result.classification.map((r) => [r.id, r.position, r.laps, r.driver, r.time]), expected.map((id, i) => [id, i + 1, 3, false, finish[id]]), "every car, computer cars included, at its autopilot time, in that order")
+  assert.deepEqual(teamsOnly(done.race.result.classification).map((r) => [r.teamPosition, r.racePoints]), [[1, 25], [2, 18], [3, 15]], "the teams are ranked among themselves")
   assert.ok(done.race.result.classification.every((r) => r.time > 95 && r.time < 125))
+  assert.equal(done.race.result.classification.length, 12)
   assert.deepEqual(JSON.parse(kv.get(STATE_KEY)).race.result, done.race.result, "and the classification is in storage")
 
   /* The race that was never interrupted reaches the same classification. */
@@ -329,12 +338,12 @@ test("ten drivers through the adapter, all behind one address: every seat taken,
     tokens[`t${i}`] = seat.json.token
   }
   const started = await send("/api/host/race", {}, PINS.HOST_PIN)
-  assert.equal(started.json.race.grid.length, 10)
+  assert.deepEqual([started.json.race.grid.length, teamsOnly(started.json.race.grid).length], [12, 10], "ten teams and two computer cars")
   const writes = kv.writes
   const version = started.json.version
 
   /* Each driver's browser runs its own car with the shared physics (here: the perfect driver) and reports where it is. */
-  const cars = started.json.race.grid.map((g) => ({ g, setup: carSetup(g.car), car: createCar({ slot: g.slot, hold: g.hold }) }))
+  const cars = teamsOnly(started.json.race.grid).map((g) => ({ g, setup: carSetup(g.car), car: createCar({ slot: g.slot, hold: g.hold }) }))
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   let reports = 0
   let last
@@ -348,13 +357,14 @@ test("ten drivers through the adapter, all behind one address: every seat taken,
       car.reported = car.finished
       reports += 1
     }
-    if (!last.json.done) assert.ok(last.json.cars.every((c) => c.m === "d"), "every car is its driver's")
-    assert.ok(JSON.stringify(last.json).length < 900, "the live race for a full grid is a few hundred bytes")
+    if (!last.json.done) assert.ok(last.json.cars.every((c) => c.m === (c.id.startsWith("n") ? "a" : "d")), "every team's car is its driver's, and the computer cars drive themselves")
+    assert.ok(JSON.stringify(last.json).length < 1100, "the live race for a full grid is under a kilobyte")
     await pause(65)
   }
   assert.ok(reports > 350, `${reports} reports`)
   const done = (await send("/api/state")).json
-  const rows = done.race.result.classification
+  assert.equal(done.race.result.classification.length, 12)
+  const rows = teamsOnly(done.race.result.classification)
   const expected = cars.map(({ g, car }) => [g.id, Math.round(car.finishT * 1000) / 1000]).sort((a, b) => a[1] - b[1])
   assert.deepEqual(rows.map((r) => [r.id, r.time]), expected, "ten cars, each at its driver's finishing time, fastest first")
   assert.ok(rows.every((r) => r.driver === true && r.laps === 3), "all ten were driven to the flag")
