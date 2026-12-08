@@ -1418,7 +1418,7 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
           if (!t) return send(res, 404, { error: "No such team" })
           return teamRoutes[match[2]](req, res, t, body)
         }
-        if (key === "GET /api/health") return send(res, 200, { ok: true, app: "podium", version: state.version, teams: state.teams.length, phase: phaseOf(state), pid: process.pid })
+        if (key === "GET /api/health") return send(res, 200, { ok: true, app: "podium", version: state.version, teams: state.teams.length, phase: phaseOf(state), pid: process.pid, ...(hostNow() ? { link: wire.status, waiting: state.sync.queue.length } : {}) })
         return send(res, 404, { error: "Not found" })
       }
       return serveStatic(url.pathname, res)
@@ -1532,7 +1532,9 @@ if (isDirectRun()) {
   /* The main host this computer is linked to, if any: MAIN_HOST, then main-host.txt beside this file (Host controls can set one when neither does). */
   const hostFile = join(ROOT, "main-host.txt")
   const configured = mainHostFrom({ file: existsSync(hostFile) ? readFileSync(hostFile, "utf8") : "" })
-  const app = createApp({ dataDir: process.env.DATA_DIR || join(ROOT, "data"), mainHost: configured })
+  /* A container on a cloud host (HOST is set) is a main host, like the hosted game: it never links to another. */
+  const linkable = !hostFromEnv()
+  const app = createApp({ dataDir: process.env.DATA_DIR || join(ROOT, "data"), mainHost: linkable ? configured : undefined })
   const server = createServer(app.handle)
   server.on("error", async (err) => {
     if (err.code === "EADDRINUSE") {
@@ -1586,11 +1588,13 @@ if (isDirectRun()) {
     if (hostFromEnv()) console.log(`[podium] Listening on ${bind}:${port} (HOST from the environment: a cloud host or container).`)
     console.log(`[podium] Failed PINs are counted per visitor address: ${proxySummary()}.`)
     console.log(`[podium] PINs in use: ${pinSummary()}. Values are never printed (the default is the event PIN in the README).`)
-    if (configured.error) console.error(`[podium] ${configured.source} holds an address Podium cannot use. ${configured.error}.`)
+    if (linkable && configured.error) console.error(`[podium] ${configured.source} holds an address Podium cannot use. ${configured.error}.`)
     /* The link loop lives in its own file, loaded here and nowhere else: a cloud host never has it. */
-    import(pathToFileURL(join(ROOT, "link.mjs")).href)
-      .then(({ startLink }) => startLink(app, { pin: () => resolvePins().leader, log: (line) => console.log(`[podium] ${line}`) }))
-      .catch((err) => console.error(`[podium] Could not start the link to a main host: ${err.message}. Results stay on this computer.`))
+    if (linkable) {
+      import(pathToFileURL(join(ROOT, "link.mjs")).href)
+        .then(({ startLink }) => startLink(app, { pin: () => resolvePins().leader, log: (line) => console.log(`[podium] ${line}`) }))
+        .catch((err) => console.error(`[podium] Could not start the link to a main host: ${err.message}. Results stay on this computer.`))
+    }
     if (process.env.PODIUM_OPEN) openBrowser(`${base}/`)
   })
 }

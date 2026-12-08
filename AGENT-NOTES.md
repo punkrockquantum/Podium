@@ -22,5 +22,13 @@ Commits carry a Co-authored-by trailer and a signature added by the environment'
 - The link loop (timers, fetch) is `link.mjs`, started only by `node server.mjs`. `createApp` has no timers and no fetch.
 - The race runs on the main host: Drive, the QR code and Start race on a linked computer point there.
 
+## Done in Part B so far
+- server.mjs: /api/sync (main host), app.link (linked computer), /api/host/link, team ids, sync state and migration.
+- link.mjs (the loop), public/js/linkwords.js, main-host.txt, the indicator and notes (ui.js), station/host/raceview/drive/index.
+- tests/sync.test.js (22), tests/linked.browser.test.js (2), the anchor test in browser.test.js.
+- README (quick start, Linked games, API, troubleshooting, tests), HOSTING.md (main host, cost, PINs).
+- Verified against `wrangler dev` with two real laptops (135 ms up, 2.4 s to the other laptop), dry run: link loop not in the bundle.
+- Found and fixed: a lock that adds a line above the dials shifted the tapped setting 20-63 px on an iPad in portrait (since Milestone 1).
+
 ## Next
-- Part C.
+- Ship Part B, then Part C.
