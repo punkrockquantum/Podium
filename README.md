@@ -22,13 +22,20 @@ Three steps, about five minutes, on a Mac or a Windows laptop. No account is nee
 
 **During the event**
 
-- **The window** that opened is the game: leave it open. It says `Not linked: results
-  stay on this computer`, which is right for a game played on one computer.
-- **Teams** play in the browser page that opened (`http://localhost:8080/`): tap your table, add your
-  team, make your three choices.
-- **The host** opens **Host controls**, and the big screen shows **Projector**: both are links at the
-  bottom of that first page. Host controls asks for [the host PIN](#the-host-pin).
+- **The window** that opened is the game: leave it open. It says where this computer's results go,
+  and so does the small pill in the corner of every page: `Linked to the main host` (every table and
+  the big screen see what is done here) or `Not linked: results stay on this computer`.
+- **Teams** play in the page that opened (`http://localhost:8080/`): tap your table, add your team,
+  make three choices. If the pill says `Main host not reachable`, carry on: this computer keeps
+  everything and sends it by itself when the link is back.
+- **The host and the big screen:** **Host controls** and **Projector** are links at the bottom of
+  that first page. On linked computers the event is run from the main host, and the page links to
+  the main host's as well. Host controls asks for [the host PIN](#the-host-pin).
 - **To stop**, close the window. The game is saved: starting again carries on where it was.
+- **Linking, for the organiser:** once the main host's address exists, put it on one line in
+  `main-host.txt` in the Podium folder (do it on GitHub and every download is linked with nothing to
+  set up), or type it on each computer under **Host controls → Main host**
+  ([more](#linked-games-several-computers-one-event)).
 
 **If it does not start**
 
@@ -581,6 +588,110 @@ their own phone and signs in with their table. Start the timer if you want one. 
 tell the teams to enter the race from their hub and to pick a driver; start the race when the room
 is ready.
 
+### Linked games: several computers, one event
+
+Venue Wi-Fi cannot always be trusted, so each table can run its own copy of the game on its own
+laptop, **linked to one main host**. Teams play against the laptop in front of them, which answers
+at once whether the network is there or not. Everything they do (the team, each locked choice, each
+finished table, each upgrade, entering the race) goes to the main host within a moment when the
+link is up, and catches up by itself after it has been down. The main host is where the event is
+run: its Projector shows the ladder and the race, its Host controls run the timer and start the race.
+
+**The main host** is either the hosted game on Cloudflare (`https://podium.<subdomain>.workers.dev`,
+[HOSTING.md](HOSTING.md)) or one laptop on the room network started with `npm run start:lan` (its
+address is the `iPads` line it prints, for example `http://192.168.1.20:8080`).
+
+**Linking a computer.** The main host's address comes from, in this order:
+
+1. the `MAIN_HOST` environment variable (`MAIN_HOST=https://podium.example.workers.dev npm start`);
+2. the file `main-host.txt` in the Podium folder: the first line that is not a `#` comment. It is in
+   the repository, empty. Put the address in once, on GitHub, and every copy downloaded after that
+   is linked with nothing to set up;
+3. the field under **Host controls → Main host** on that computer (host PIN), saved with its game:
+   for a last-minute address on the day. It is offered only when neither of the first two sets one.
+
+The address must start with `https://` or `http://` and hold no user name or password; only its
+host is kept, and nothing but that host's `/api/state` and `/api/sync` is ever asked for. With no
+address the game runs on its own, exactly as before.
+
+**Never silent.** A pill in the corner of every screen of a linked (or linkable) computer says how
+the link is doing; tap it for a sentence more. The launcher window says the same in words when the
+link changes.
+
+| The pill says | It means |
+| --- | --- |
+| Linked to the main host: up to date | Everything done here is on the main host. |
+| Linked: 3 changes waiting to reach the main host | They are being sent now (or the main host asked this computer to wait a moment). |
+| Main host not reachable: playing on this computer, 3 changes will catch up | Carry on. The changes are saved here, across a restart too, and go up in order when the main host answers. |
+| Main host's certificate not trusted here: playing on this computer | An office network that inspects HTTPS re-signs certificates. Start Podium with `start.command` or `start.bat` (they tell Node to trust the computer's certificates; this needs a current Node.js LTS), or use another network. Certificate checks are never turned off. |
+| Main host address is not a Podium main host: playing on this computer | The address is wrong, redirects elsewhere, is itself a linked computer, or runs an older Podium. The sentence under the pill says which. |
+| Not linked: results stay on this computer | No address is set. |
+| Main host: 3 linked computers send their results here | This laptop is the main host. |
+
+**How it behaves.**
+
+- **Local play never waits.** A tap is answered by the computer it was made on. If the main host
+  cannot be reached, play carries on and the changes wait in the saved game.
+- **Both ways.** Every few seconds a linked computer takes the main host's game: all teams and their
+  results (so the hub, the ladder position and Choose your team are right everywhere, and a team
+  added at one table can pick itself at the next), the budget level, the timer and the phase. The
+  main host's times are told in each computer's own clock, so a countdown shows the same time left
+  on a laptop whose clock is wrong.
+- **The main host is the authority and believes nothing.** A change from a linked computer goes
+  through the same checks as a tap on the main host itself (the name rules, ten teams, a setting
+  that exists on that table, one tap per dial, a finished table, an entered team, the timer). The
+  main host works out every result, FIT, seconds and position itself from the choices: a linked
+  computer never sends a score, and one that did would be ignored.
+- **The same dial locked differently on two computers** while they were apart: the first to reach
+  the main host stands. The other computer adopts it and says so on screen for a few minutes
+  ("Cooling: another computer locked "Direct-to-chip liquid" first, so that choice stands.").
+- **The same team name on two computers** (whatever the capitals) is one team. The second computer
+  follows it to the first one's id, so the device that typed it carries on as that team.
+- **An eleventh team**, a choice after time is up, or anything else the main host refuses is undone
+  on the computer it was made on, with the reason on screen. So a change made on a laptop that was
+  cut off, and delivered only after the timer ran out or the race started, does not count.
+- **Rename, remove, the budget level, the timer, the race, Clear the race and Restart are the main
+  host's.** On a linked computer Host controls says so, links to the main host and does not offer
+  them; the server refuses them too. Removals and restarts flow down and cannot be undone by a
+  laptop that was away: a restart gives the game a new id, and a laptop still holding the old game
+  drops what it was waiting to send and joins the new one; a removed team's id is remembered, so
+  even its creation sent again is refused.
+- **Upgrades** added by a Solutions Architect on a linked computer (the PIN is checked there as
+  ever) are sent on with that computer's own Solutions Architect PIN, in the request's header, read
+  when it is sent and stored nowhere. **A main host with its own PINs needs the linked computers
+  started with the same `HOST_PIN`, `LEADER_PIN` and `RACE_PIN`**; otherwise the upgrade is undone,
+  the screen says why, and that computer offers no more upgrades until it is restarted.
+- **The race runs on the main host.** Entering the race on a linked computer reaches the main host.
+  **Drive**, the QR code and the address on a linked hub lead to the main host's `/drive.html`
+  (a phone could never reach a laptop's `localhost` anyway, and a race read four times a second is
+  not something to pass through a second server). A linked computer's projector shows the ladder,
+  says where the race is while it runs, and shows the podium and the readouts when the main host has
+  classified it. If the link is down, the hub says the main host cannot be reached and points to a
+  phone instead of opening a page that would not load; a driver whose own connection drops is told
+  so on the driving screen, and the autopilot holds the car.
+- **A computer that already holds teams when it is first linked** sends them: the main host merges
+  by name. Restart a laptop that was used on its own for a rehearsal before linking it, or remove
+  the extra teams on the main host.
+- **If the main host is lost for good**, unlink one linked laptop (Host controls → Main host →
+  Unlink, or empty `main-host.txt`), start it with `npm run start:lan` and point the others at it:
+  it keeps the whole game, and the others carry on with it, waiting changes included.
+
+**How it works, and why.** Everything a team can do is a fact that is written once and never
+changes: a team exists, a dial is locked to a setting, an upgrade was added, a team entered. A
+linked computer keeps the facts the main host has not confirmed in its saved game
+(`sync.queue`, at most 400) and sends them, 40 at a time, to `POST /api/sync` on the main host,
+which applies each through the public routes' own checks and answers with its whole game. Applying
+a fact twice changes nothing, so a batch sent again after a lost answer is harmless and no sequence
+numbers are needed. The linked computer then rebuilds its game as the main host's, with its own
+unconfirmed facts replayed on top through the same checks: one rule covers conflicts, merges,
+removals and restarts. Team ids made on a laptop are random, so a team is the same team on every
+computer without renaming. When nothing is waiting, a linked computer asks the main host's
+ordinary `GET /api/state?since=…` every 2.5 seconds, which answers "nothing new" before any work is
+done; it slows to every 10 and then 30 seconds on a game where nothing has changed for a while, and
+backs off to 20 seconds when the main host does not answer. The loop that does this (`link.mjs`,
+the only code with a timer and an outgoing request) is started by `node server.mjs` and nowhere
+else, so the hosted game can be a main host and can never start linking.
+
 **Rehearsal checklist.**
 
 - [ ] The host PIN opens the host controls, and with a table chosen opens that table's SA view.
@@ -594,7 +705,11 @@ is ready.
       **Practise** → **Start race** from the host controls → five lights → drive three laps → the
       podium → **Show readouts** → **Clear the race**.
 - [ ] **Start race** also tried from the projector (the race password is the host PIN).
-- [ ] **Restart the experience** before the doors open, so the game is empty.
+- [ ] With several linked computers: each shows **Linked to the main host: up to date**; a test team
+      added on one appears on the main host's Projector and in the list on another; the main host's
+      Host controls open.
+- [ ] **Restart the experience** before the doors open (on the main host, with linked computers), so
+      the game is empty.
 - [ ] Laptop on power, with sleep disabled.
 
 ---
@@ -671,6 +786,11 @@ service and the tunnel above keep working as they are.
 | `start.bat` says it only works inside the unzipped folder | It was run from inside the ZIP. **Extract All** first, then run it from the new folder. |
 | Port 8080 in use | If it is Podium, a second start just opens the browser. Otherwise close the other program or restart the computer; or use another port: `PORT=8181 npm start` (Mac: `PORT=8181 sh start.command`; Windows: `set PORT=8181` then `start.bat`, in a Command Prompt). On a Mac, `lsof -nP -iTCP:8080 -sTCP:LISTEN` shows the program. |
 | "Podium needs its server" | An `.html` file was opened as a file. Use `http://localhost:8080/`. |
+| The pill says "Main host not reachable" | Carry on playing: the changes wait here and go up by themselves. Check this computer's network; the pill's second line names the main host it is trying. |
+| The pill says "Not linked" on a computer that should be linked | No address is set: put it in `main-host.txt` (and start Podium again), or type it under **Host controls → Main host**. |
+| "This computer is linked to a main host: the timer, the teams, the budget, the race and restart are run from there" | That is how linked games work: open the main host's Host controls (the Main host panel has the link). |
+| A note says the main host did not take a change | Another computer locked that dial first, the timer had run out, ten teams were already in, or the host removed the team. The note says which; the screen now shows what the main host holds. |
+| "The main host did not accept this computer's Solutions Architect PIN" | The main host has its own PINs. Start this computer with the same `HOST_PIN`, `LEADER_PIN` and `RACE_PIN`, or add the upgrade on the main host. |
 | "Reconnecting to the game server" | The server is restarting. It recovers on its own. |
 | An iPad shows no teams | Nobody has added one yet. Type a name under **Add your team** and tap once. |
 | "There is already a team called …" | That name is taken (capitals do not count). Tap the team in the list, or choose another name. |
@@ -697,7 +817,9 @@ service and the tunnel above keep working as they are.
 
 ```text
 start.command, start.bat  the launchers: double-click to run on a Mac or on Windows (Run it on the day)
-server.mjs               Node HTTP server: static files, JSON API, state, persistence (no dependencies)
+server.mjs               Node HTTP server: static files, JSON API, state, persistence, both sides of linked games (no dependencies)
+link.mjs                 linked games: the loop on a linked computer (the only timer and outgoing request; only node server.mjs loads it)
+main-host.txt            the main host every downloaded copy is linked to: one address on one line, or none
 wrangler.jsonc, cloud/   Podium on Cloudflare: Worker, Durable Object store, Fetch adapter, deploy and check scripts (HOSTING.md)
 Dockerfile, render.yaml, fly.toml, deploy/   the container alternative, not deployed (HOSTING.md, section 13)
 public/index.html        landing page            public/station.html   team hub and table iPad
@@ -717,6 +839,7 @@ public/js/raceday.js     the grid, the official view of each car, the checks on 
 public/js/drive.js       the driver's page: one control, the canvas, the braking cue, the reports
 public/js/carview.js     the car's four attributes as bars (hub, driver, projector, readout)
 public/js/qr.js          a small QR code encoder for the driver's address (byte mode, level L, versions 1–5)
+public/js/linkwords.js   the words for the link to a main host: one wording for the pill on every screen and the launcher window
 public/js/report.js      the podium, each team's readout and What we learned
 public/js/host.js, raceview.js, readoutview.js, podium.js, cota.js, ui.js
 scripts/                 macOS service and tunnel helpers
@@ -733,7 +856,13 @@ Object's storage on Cloudflare (`cloud/store.mjs`). Importing `server.mjs` start
 `node server.mjs` opens a port.
 
 **The state.** `{ id, version, settings: { budget, stations }, clock, readout, teams, teamSeq, race,
-recent, seats }`. A team is `{ id, name, color, choices, touched, finished, upgrades, entered }`:
+recent, seats, sync }`. `sync` is the bookkeeping for linked games and is never sent to a browser:
+`{ host, via, game, full, queue, moved, notes, refs, gone }` (the address typed into Host controls
+and the one the link was last made through; the main host's game this computer is in step with;
+whether everything is still to be sent; the changes waiting; teams that turned out to be another
+computer's; notes for the screen; and, on a main host, the ids of merged and of removed teams).
+What a browser gets instead, on a computer that can be linked, is `link: { host, source, editable,
+status, detail, pending, later, pinRefused, moved, notes, game }`; a hosted game has neither. A team is `{ id, name, color, choices, touched, finished, upgrades, entered }`:
 `choices` holds one setting per locked dial; `finished[table] = { at, fit, seconds, status, inZone }`
 is written when the third dial locks; `upgrades[table] = { id, gain, at, by }`; `entered` is null or
 `{ at, by }` once the team is on the grid. `recent` is the 12 newest `{ at, team, station, kind,
@@ -774,6 +903,13 @@ address to listen on and `TRUST_PROXY` names the proxy whose header gives the cl
 | `POST /api/host/team` | `{team, action: rename \| remove, name?}`. Refused once the race has run. |
 | `POST /api/host/budget` | `{budget: tight \| standard \| generous}`. Refused once any dial is locked. |
 | `POST /api/host/reset` | Restart with an empty, open, untimed game. |
+| `POST /api/sync` | No PIN (an upgrade in it needs `x-pin`). Linked games, the main host's side: `{ game, ops }`, at most 40 changes, each `{op: "team", ref, name}`, `{op: "lock", team, station, key, value}`, `{op: "enter", team}` or `{op: "upgrade", team, station, upgrade, by?}`. Each goes through the public routes' checks; anything else in the request is ignored. Answers `{ ok, known, results, later, state }`: one result per change (`{ok: true, team?}` or `{ok: false, error, kind?}`), `later` when a limit says to send the rest again, and the whole game. `known: false` (nothing applied) when `game` is not this game's id; `400` for a request that is not well formed; `409` on a computer that is itself linked. |
+| `POST /api/host/link` | `{host}`: link this computer to a main host, or unlink it (`""`). `400` for an address that is not an http(s) address without credentials; `409` on a hosted game, or where `MAIN_HOST` or `main-host.txt` sets the address. |
+
+On a linked computer the routes that run the event (`/api/host/team`, `budget`, `timer`, `race`,
+`seat`, `readout`, `unrace`, `reset`, `/api/race/run`, `/api/race/report` and a team's `seat`)
+answer `409` with `mainHost`, and `GET /api/race/live` answers `{ on, done, elsewhere }`. Teams made
+on a computer that can be linked have ids like `x4k9q2ma`; a hosted game numbers them `t1`, `t2`.
 
 Removed with the old pitch-and-approve flow (all answer `404`): `/api/architect/pitch`, `/decide` and
 `/availability`, `/api/host/queue`, `GET /api/presence`, and the team actions `call`, `brief`,
@@ -824,6 +960,27 @@ The suites (`node:test`, no dependencies) cover:
   executable in git, run for real from a folder with spaces in its name (it starts the game and
   opens the browser, and a second run only opens the browser); and the server opening the browser
   itself when a launcher asks.
+- **Linked games** (plain Node; a main host and its linked computers wired together with a stand-in
+  for `fetch`: no network, no ports, no timers): the address and where it comes from; a team and a
+  finished table reaching the main host, scored there, and then another computer; changes made
+  offline kept across a restart and delivered once, in order; a conflicting lock (the main host's
+  stands, the other computer adopts it and says so); same-name teams merged and the device's id
+  followed; an eleventh team refused, with the reason on screen; a removal flowing down and a stale
+  computer unable to undo it; a restart resetting every computer, one that was away included; the
+  budget, the timer and the phase flowing down in each computer's own clock; the event's controls
+  refused on a linked computer; an upgrade arriving with the PIN in the request's header and in no
+  saved game, queue, answer or log line, a forged one refused and counted as a failed PIN, and a
+  main host with other PINs; entering the race, and the race classified only by the main host;
+  malformed, oversized and hostile requests refused whole; a made-up score ignored, in both
+  directions; the limits for an honest room behind one address and for a dishonest computer; a
+  computer that held teams before it was linked; a linked computer made the main host; every state
+  of the indicator, a certificate that is not trusted and an address that is not a main host; the
+  loop's pace and back-off; the same flow with the main host behind the Fetch adapter on a Durable
+  Object's storage across an eviction; the loop not starting on a cloud host; and standalone play
+  unchanged. In Chrome, with three real servers: a table finished on one linked computer on the
+  main host's projector and the other computer's hub, the main host stopped (the indicator says a
+  change is waiting, nothing moves) and started again on the same data (the change arrives); and
+  Host controls, the projector and Drive on a linked computer.
 - **Hosting:** where the server listens (`HOST`, `--lan`), the client IP behind each proxy
   `TRUST_PROXY` can name and forged headers being ignored, the response headers, a clean stop on
   SIGTERM, and the `Dockerfile`, `render.yaml` and `fly.toml` probing `/api/health` and holding no PIN.

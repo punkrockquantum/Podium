@@ -1103,9 +1103,12 @@ test("the same flow with the main host as a cloud host runs it: behind the Fetch
 })
 
 test("the link loop cannot start on a cloud host: it lives in link.mjs, which only node server.mjs loads; createApp has no timer and makes no request", async () => {
-  for (const file of readdirSync(new URL("cloud/", root))) {
+  /* What a cloud host runs: the Worker, the game, the adapter and the store. (The other files in cloud/ are scripts run by hand.) */
+  const runtime = ["worker.mjs", "game.mjs", "adapter.mjs", "store.mjs"]
+  assert.deepEqual(readdirSync(new URL("cloud/", root)).filter((file) => file.endsWith(".mjs") && file !== "check.mjs").sort(), [...runtime].sort())
+  for (const file of runtime) {
     const source = read(`cloud/${file}`)
-    assert.ok(!/link\.mjs|startLink|MAIN_HOST|main-host/.test(source), `cloud/${file} knows nothing of linking`)
+    assert.ok(!/link\.mjs|startLink|MAIN_HOST|main-host|mainHost/.test(source), `cloud/${file} knows nothing of linking`)
   }
   const server = read("server.mjs")
   assert.ok(!/setInterval|setTimeout/.test(server), "the game server has no timers")

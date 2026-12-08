@@ -126,6 +126,16 @@ timer, the race, restart, renaming or removing teams, upgrades) is behind the ho
 ([section 8](#8-the-pins)). Share the address with the people playing, and restart the experience
 before each session.
 
+**As the main host for linked laptops.** When each table runs its own copy of the game on a laptop
+(the README's "Run it on the day"), the hosted game can be the main host they are all linked to:
+the event is then run from this address's Host controls, and its Projector is the big screen. Put
+this address on one line in `main-host.txt` in the repository (on GitHub: open the file, the pencil,
+paste the address, **Commit changes**); every copy downloaded after that is linked with nothing to
+set up. For laptops already downloaded, type the address under **Host controls → Main host** on
+each. The README's "Linked games" section says how it behaves; [section 7](#7-the-limits-in-plain-words)
+says what it costs. Nothing has to be switched on here: a hosted game is always ready to be a main
+host, and never links to one itself.
+
 A name of your own (for example `podium.yourcompany.com`) can be added later in the Cloudflare
 dashboard under **Workers & Pages** → **podium** → **Settings** → **Domains & Routes**, if the domain
 is on Cloudflare.
@@ -197,8 +207,22 @@ millisecond of computing. The live race is kept in the game's memory, not in sto
 restarted the game mid-race, the cars would carry on from the saved grid and the clock, on
 autopilot until their drivers' next reports arrive.
 
+**A linked event.** When the tables play on linked laptops, their browsers ask their own laptop,
+not Cloudflare. Each laptop asks the hosted game "anything new?" every 2.5 seconds (answered before
+any work is done), sends a change the moment it is made, and slows down by itself to every 10 and
+then every 30 seconds on a game where nothing has changed for five and for thirty minutes. Measured
+with the real link loop against the same code path (ten teams, every table finished, twenty
+upgrades, everyone entered, the race and the readouts): **about 8,600 requests for a 60-minute
+event with six linked laptops** (7,600 "nothing new", 830 that brought the game down, 160 that sent
+changes up), about 5,800 with four laptops and 14,300 with ten, and 164 writes to storage. A request
+that applies a change takes about 0.09 ms of computing; "nothing new" about 0.01 ms. Six laptops
+left running for a whole day around that event use about 26,000. Add the main host's own screens
+(the projector and the host controls: about 7,000 an hour while things are happening) and the race
+(about 8,000, above, because the drivers' phones talk to the hosted game directly): **about 24,000
+for a full linked session, against 70,000 with every screen on the hosted game.**
+
 So, on the free plan: **one 60-minute session with its race fits in a day; two sessions on the same
-day probably do not.** Close the browser tabs (or the iPad covers) after a session.
+day probably do not; with the tables on linked laptops, three or four do.** Close the browser tabs (or the iPad covers) after a session.
 
 **What happens when the daily limit is hit.** Cloudflare stops answering the game's requests until
 midnight UTC (midnight in the UK in winter, 1 am in summer). The pages still open, but every screen
@@ -245,6 +269,10 @@ Or, without a laptop: Cloudflare dashboard → **Workers & Pages** → **podium*
 - To go back to the default, delete the secret (`npx wrangler secret delete HOST_PIN`, or in the
   dashboard).
 - Tell people the PIN in person. It is never shown on a screen, in an address or in a log.
+- **Linked laptops need the same PINs.** A Solutions Architect's upgrade added on a linked laptop is
+  sent on with that laptop's own PIN. If you set your own PINs here, start each linked laptop with
+  the same three (`HOST_PIN=… LEADER_PIN=… RACE_PIN=…` in front of `npm start`, or in the launcher's
+  environment); with the defaults on both sides there is nothing to do.
 - Ten wrong PINs from one visitor in five minutes lock that visitor out for five minutes. On
   Cloudflare a visitor is identified by the address Cloudflare itself reports, which cannot be forged.
   A room on one Wi-Fi usually reaches Cloudflare from a single address, so ten wrong PINs typed in
@@ -336,6 +364,11 @@ without being rewritten:
   cloud it is the Durable Object's own storage (`cloud/store.mjs`): read once when the object wakes,
   written inside every request that changes the game. Cloudflare holds a response until its write is
   durable, so an eviction at any moment loses nothing, and there is no shutdown hook to rely on.
+- **A main host for linked laptops.** `POST /api/sync` takes a bounded batch of changes from a linked
+  laptop, applies each through the public routes' own checks, and answers with the whole game. It is
+  ordinary request handling: one write to storage per batch that changes anything. The loop that
+  links a laptop to a main host (`link.mjs`) is loaded only by `node server.mjs`; it is not in the
+  Worker's bundle, and the hosted game refuses to be linked.
 - **No background work.** The server has no timers: the countdown expires from the clock when the
   next request arrives. There are no alarms and no WebSockets, only plain HTTP requests.
 - **Configuration and scripts:** `wrangler.jsonc`; `npm run deploy:cloud` (`cloud/deploy.sh`) and
@@ -345,7 +378,9 @@ without being rewritten:
 - **Tests** (`tests/cloud.test.js`, plain `node --test`): the adapter against the real Node server,
   the store seam, a simulated eviction on a fake of the object's storage, PINs and the rate limit
   through the adapter, an autopilot race and a race with ten drivers behind one address, the
-  Worker's configuration, and that importing `server.mjs` starts nothing.
+  Worker's configuration, and that importing `server.mjs` starts nothing. `tests/sync.test.js` runs
+  linked laptops against the game behind the adapter on a fake of the object's storage, across an
+  eviction, and checks that nothing in a cloud host's build can start the link loop.
 
 Podium cannot go on a plain static host (GitHub Pages, or Cloudflare Pages in its file-serving
 form): those only hand out files, and Podium needs one program that keeps the live game.
