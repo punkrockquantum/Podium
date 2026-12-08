@@ -114,7 +114,8 @@ export function readoutFor(team, race, stationIds = C.STATIONS.map((s) => s.id),
     /* `position` of `of` is among the teams; `overall` of `cars` counts the computer cars too. */
     result: { seconds, position: row?.teamPosition ?? null, of: teams, overall: row?.position ?? null, cars: rows.length, beat: row?.beat ?? 0, npcs: row?.npcs ?? 0, beatLine: beat, grid: row?.grid ?? null, time: row?.time ?? null, driver: Boolean(row?.driver), points: tablePoints + racePoints * RACE_POINT_MULT, racePoints, tablePoints, finished: boards.filter((b) => b.finished).length },
     car: carFor(team, budget, stationIds),
-    carLine: carLine(team.id, race.grid),
+    /* "The best aero grip on the grid" is said of the teams' cars: the computer cars are not what the tables are measured against. */
+    carLine: carLine(team.id, teamsOnly(race.grid)),
     boards,
     wentWell: positivesFor(team, row, race, stationIds, budget),
     couldDo: suggestionsFor(team, stationIds, budget),

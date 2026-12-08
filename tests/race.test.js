@@ -813,6 +813,10 @@ test("the results with computer cars: every car is classified, the podium, the p
   assert.deepEqual([first.result.position, first.result.of, first.result.overall, first.result.cars, first.result.beat, first.result.npcs, first.result.racePoints, first.result.points], [1, 3, 2, 6, 2, 3, 25, 40 + 25 * 4])
   const last = readoutFor({ id: "t3", name: "T3", color: "#fff", choices: {} }, race, IDS)
   assert.equal(last.summary, "You found 1.00 s per lap and started P4; you finished P3 of 3 teams on autopilot, and beat 0 of 3 computer cars.")
+  /* The line on the car compares the teams' cars with each other, not with the computer cars. */
+  const quick = grid.map((g) => (g.id === "t3" ? { ...g, car: { ...g.car, aero: 1.02 } } : g))
+  assert.ok(computers[0].car.aero > 1.02)
+  assert.equal(readoutFor({ id: "t3", name: "T3", color: "#fff", choices: {} }, { grid: quick, result: { finishedAt: 1, classification: result } }, IDS).carLine, "Your CFD Supercomputer result gave you the best aero grip on the grid (+2.0%).")
   /* A team that beats them all is told so. */
   const sweep = classify(grid, [home("t1", 90), home("t2", 91), home("t3", 92), home("n1", 93), home("n2", 94), home("n3", 95)])
   assert.deepEqual(teamsOnly(sweep).map((r) => r.beat), [3, 3, 3])
