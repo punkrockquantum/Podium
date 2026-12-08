@@ -407,8 +407,13 @@ function start() {
     if (reason) return toast(reason[0])
     if (team.choices[decisionId] !== undefined || pending[decisionId] !== undefined) return
     const station = open
+    /* A lock can add a line above the dials (a cap that is now over, an FIA rule that is now broken). The dial that was tapped stays exactly where the finger is: the page scrolls by whatever was added. */
+    const dial = document.querySelector(`#tableBoard .dial[data-dial="${decisionId}"]`)
+    const top = dial?.getBoundingClientRect().top
     pending[decisionId] = value
     refreshLive(team)
+    const pushed = dial ? Math.round(dial.getBoundingClientRect().top - top) : 0
+    if (pushed) window.scrollBy(0, pushed)
     post(`/api/teams/${team.id}/choices`, { station, choices: { [decisionId]: value } })
       .then((res) => {
         if (res?.team) Object.assign(team, res.team)

@@ -252,6 +252,42 @@ test("the table, from an empty game: add your team → mission card → nothing 
   }
 })
 
+
+test("a lock that adds a line above the dials (a cap that is now over, an FIA rule that is now broken) leaves the tapped setting exactly under the finger", { skip, timeout: 60_000 }, async () => {
+  /* Its own game, so the tests around it keep theirs. */
+  const own = await mkdtemp(join(tmpdir(), "podium-anchor-"))
+  const game = createServer(createApp({ dataDir: own, env: {} }).handle)
+  await new Promise((resolve) => game.listen(0, "127.0.0.1", resolve))
+  const base = `http://127.0.0.1:${game.address().port}`
+  const page = await chrome.page()
+  try {
+    const team = (await (await fetch(`${base}/api/teams`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Anchor" }) })).json()).team
+    await page.goto(`${base}/station.html?station=network`)
+    await page.waitFor(`document.querySelector('[data-team="${team.id}"]')`, 8000, "the team list")
+    await page.click(`[data-team="${team.id}"]`)
+    await page.waitFor(`document.getElementById("tableBoard")`, 8000, "the table")
+    for (const [dial, option] of [["link", "single"], ["garage", "wifi"]]) {
+      const selector = `.dial[data-dial="${dial}"] .seg-btn[data-option="${option}"]`
+      await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "center" }); true`)
+      await sleep(300)
+      const measure = () => page.evaluate(`({ top: Math.round(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top), above: Math.round(document.querySelector(".board-dials").getBoundingClientRect().top + window.scrollY) })`)
+      const before = await measure()
+      await page.click(selector)
+      await page.waitFor(`document.querySelector(${JSON.stringify(selector)}).classList.contains("on")`, 8000, `${dial} to lock`)
+      await sleep(1300)
+      const after = await measure()
+      assert.ok(after.above > before.above + 10, `locking ${option} added a line above the dials (${before.above} → ${after.above})`)
+      assert.ok(Math.abs(after.top - before.top) <= 1, `and the setting that was tapped is still under the finger (${before.top} → ${after.top})`)
+    }
+    assert.deepEqual(page.errors, [])
+  } finally {
+    await page.close()
+    game.closeAllConnections()
+    await new Promise((resolve) => game.close(resolve))
+    await rm(own, { recursive: true, force: true })
+  }
+})
+
 test("a verdict that is not allowed says why and what would have found more time; the SA adds an upgrade from a phone and the team's verdict celebrates", { skip, timeout: 90_000 }, async () => {
   const pin = DEFAULT_PINS.leader
   const team = await chrome.page()
