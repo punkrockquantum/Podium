@@ -462,39 +462,39 @@ test("contact between cars is decided for the car that is driven: a touch costs 
   assert.equal(contact(squeezed, beside), 0)
   assert.deepEqual([squeezed.v, Math.round(squeezed.lat * 100) / 100], [60, BASE.carWidth])
 
-  /* Run into from behind by a faster car: nothing is lost; this car is moved out of its way while there is road. */
+  /* Run into from behind by a faster car: nothing happens to this car. It is the other car's doing, and the other driver's page that pays for it. */
   const slow = racing(BACK_STRAIGHT, 0.4, 40)
-  const quicker = ahead(BACK_STRAIGHT - 6, 0, 60)
-  assert.equal(contact(slow, quicker), 1)
-  assert.deepEqual([slow.v, slow.dist, slow.crashes], [40, BACK_STRAIGHT, 0], "it is not this driver's doing")
-  assert.ok(slow.lat > 0.4 && slow.lat < 0.5, "it is eased aside, away from the car behind")
-  const edge = racing(BACK_STRAIGHT, ROAD_HALF_M - 0.5, 40)
-  contact(edge, ahead(BACK_STRAIGHT - 6, ROAD_HALF_M - 1.5, 60))
-  assert.equal(edge.lat, ROAD_HALF_M - 0.5, "but never off the road")
+  assert.equal(contact(slow, ahead(BACK_STRAIGHT - 6, 0, 60)), 0)
+  assert.equal(contact(slow, ahead(BACK_STRAIGHT - 6, 0, 40 + BASE.heavyHitV)), 0)
+  assert.deepEqual([slow.v, slow.dist, slow.lat, slow.crashes], [40, BACK_STRAIGHT, 0.4, 0], "it is not this driver's doing")
   assert.equal(contact(racing(BACK_STRAIGHT, 0, 60), ahead(BACK_STRAIGHT - 6, 0, 40)), 0, "a slower car behind is just being left behind")
 
   /* Cars a lap apart are on the same piece of road. */
   assert.equal(contact(racing(BACK_STRAIGHT + LAP_M, 0, 70), ahead(BACK_STRAIGHT + 5, 0, 30)), 2, "a backmarker can be hit")
   assert.equal(contact(racing(5, 0, 55), ahead(LAP_M * 2 + 5 + BASE.carLength - 1.5, 0, 50)), 1)
 
-  /* A whole race in traffic: a driver stuck behind a slower car on the same line is held up by it, and still finishes. */
+  /* A whole race in traffic: a driver in a faster car who sits on the line of a slower car ahead, and never goes round, is held up by it for three laps, and still finishes. */
   const leader = simulate(carSetup({ aero: 0.97, power: 0.97 }), { slot: 1 })
   const follower = createCar({ slot: 2 })
-  const drive = onKeys()
+  const pedals = oneThumb()
+  const OTHER = ahead(0)
   let crashes = 0
   let bumps = 0
-  const OTHER = ahead(0)
   while (!follower.finished && follower.t < 200) {
-    step(follower, standard, drive(follower, standard))
     OTHER.dist = distanceAt(leader, follower.t)
     OTHER.lat = lateralAt(leader, follower.t)
     OTHER.v = (distanceAt(leader, follower.t + 0.25) - OTHER.dist) / 0.25
+    const feet = pedals(follower, standard)
+    const off = OTHER.lat - follower.lat
+    step(follower, standard, hands(feet.throttle, feet.brake, Math.abs(off) > 0.3 ? Math.sign(off) : 0, 0.6))
     const c = contact(follower, OTHER)
     bumps += c === 1 ? 1 : 0
     crashes += c === 2 ? 1 : 0
   }
-  assert.ok(follower.finished && bumps > 0, "nobody retires, in traffic either")
-  console.log(`[race] a faster car behind a slower one for three laps: ${bumps} touches, ${crashes} crashes from contact, finished in ${follower.finishT.toFixed(1)} s (the slower car ${leader.finishT.toFixed(1)} s)`)
+  console.log(`[race] a faster car that stays behind a slower one for three laps: ${bumps} touches, ${crashes} crashes from contact, finished in ${follower.finishT?.toFixed(1)} s (the slower car ${leader.finishT.toFixed(1)} s; alone it takes ${standardRun.finishT.toFixed(1)} s)`)
+  assert.ok(follower.finished, "nobody retires, in traffic either")
+  assert.ok(bumps > 5, "it touches the car ahead again and again")
+  assert.ok(follower.finishT > leader.finishT - 0.5 && follower.finishT < leader.finishT + 15, "and cannot get through it: the place is won by going round")
 })
 
 test("the braking cue: lift on it and the lap is clean; it knows the racing line; a strong pit wall shows it early, a weak one late or not at all", () => {

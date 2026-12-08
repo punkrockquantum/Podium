@@ -73,7 +73,6 @@ export const BASE = Object.freeze({
   heavyHitV: 25, // m/s: and this much faster damages the front wing
   touchLoss: 2, // m/s slower than the car ahead after touching the back of it
   rubDrag: 12, // m/s² lost while leaning on a car alongside
-  shove: 2.5, // m/s sideways: how quickly a car that is run into from behind is moved out of the way
 })
 
 /** How strongly one unit of each attribute (1.00 → 2.00) moves the car. Tuned so a +6% car is about 7% faster. */
@@ -261,9 +260,9 @@ export function step(car, setup, input) {
  * Driving into the back of a slower car is the follower's doing: a touch costs speed (the car
  * drops in behind, a little slower), and arriving `hitV` faster is a crash. Leaning on a car
  * alongside pushes this car back off it and scrubs speed while it lasts. A car that is run into
- * from behind loses nothing: it is moved aside, while there is road to move to. No car can be
- * touched just after the start or just after it has been put back on the track, and a car that
- * has crashed is not there to be hit.
+ * from behind, or squeezed by a car that moves over on it, loses nothing: that is the other
+ * car's doing. No car can be touched just after the start or just after it has been put back on
+ * the track, and a car that has crashed is not there to be hit.
  *
  * Returns 0 for no contact, 1 for a touch, 2 for a crash.
  */
@@ -298,11 +297,8 @@ export function contact(car, other) {
     car.dist -= deep
     return 1
   }
-  /* Run into from behind: out of its way, as far as the tarmac goes. */
-  if (other.v <= car.v) return 0
-  const room = ROAD_HALF_M - 0.8
-  car.lat = clamp(car.lat + away * Math.min(wide, BASE.shove * DT), Math.min(car.lat, -room), Math.max(car.lat, room))
-  return 1
+  /* Run into from behind: not this car's doing. */
+  return 0
 }
 
 /** What an autopilot asks of the car: one object, filled again every step, so a race makes no garbage. */

@@ -331,7 +331,7 @@ function buildField() {
   fieldKey = key
   const t = team()
   const grid = practising ? [{ id: teamId, name: t?.name || "", color: t?.color || "#e10600", slot: 1, car: null, hold: 0 }] : state.race?.grid || []
-  field = grid.map((g) => ({ g, id: g.id, me: g.id === teamId, mark: carMark(g), d: -g.slot * GRID_GAP_M, lat: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, v: 0, f: null, mode: "a", crashed: false, yaw: 0, steer: 0, braking: false, line: null, base: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, shift: 0, want: 0, wasLat: 0, wasD: 0, auto: false }))
+  field = grid.map((g) => ({ g, id: g.id, me: g.id === teamId, mark: carMark(g), d: -g.slot * GRID_GAP_M, lat: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, v: 0, f: null, mode: "a", crashed: false, yaw: 0, steer: 0, braking: false, line: null, base: g.slot % 2 ? GRID_LAT_M : -GRID_LAT_M, shift: 0, want: 0, wasLat: 0, wasD: 0, auto: false, passing: false }))
   focus = field.find((c) => c.me) || field[0] || null
 }
 
@@ -412,18 +412,31 @@ function updateField(now) {
  * Cars on autopilot each follow their own line and know nothing of one another, so two of them can
  * want the same piece of road. On this screen they make room: cars that would be drawn in each
  * other are moved apart, each staying on the side of the other it is already on, as far as the
- * road goes, and they come back to their lines when they are clear. Only cars on autopilot do
- * this, and only for each other: they never move for a driver, whose car goes by contact() instead.
- * Sets each car's `want`: where across the road it should be drawn.
+ * road goes, and they come back to their lines when they are clear. One that comes up behind the
+ * car this page drives goes round it in the same way, and comes back once it is clear ahead. A car
+ * that this driver catches holds its line: going round it, or not, is the driver's business, and
+ * contact() says what touching it costs. Sets each car's `want`: where across the road it should
+ * be drawn.
  */
 const BESIDE_M = BASE.carWidth + 0.2
 const NOSE_TO_TAIL_M = BASE.carLength + 1
 const SIDE_ROOM_M = ROAD_HALF_M - 0.4
 function makeRoom() {
+  const me = mine && (driving() || practising) && !mine.finished && mine.crash <= 0 ? focus : null
   for (let pass = 0; pass < 3; pass++) {
-    for (let i = 1; i < field.length; i++) {
+    for (let i = 0; i < field.length; i++) {
       const a = field[i]
       if (!a.auto) continue
+      if (me) {
+        /* It goes round this driver's car from the moment it comes up behind it until it is clear of it. */
+        const gap = roadGap(a.d, me.d)
+        if (pass === 0) a.passing = Math.abs(gap) < NOSE_TO_TAIL_M && (a.passing || gap < 0)
+        if (a.passing) {
+          const side = a.lat === me.lat ? (me.lat >= 0 ? -1 : 1) : Math.sign(a.lat - me.lat)
+          const short = BESIDE_M - (a.want - me.lat) * side
+          if (short > 0) a.want = clamp(a.want + side * short, -SIDE_ROOM_M, SIDE_ROOM_M)
+        }
+      }
       for (let j = 0; j < i; j++) {
         const b = field[j]
         if (!b.auto || Math.abs(roadGap(a.d, b.d)) >= NOSE_TO_TAIL_M) continue
@@ -743,7 +756,8 @@ function showHud(cue, t) {
   const sliding = active && !crashed && mine.slide > 0.3
   const offRoad = active && !crashed && mine.surface === 2
   const stuck = active && !crashed && Math.abs(mine.lat) > WALL_M - 0.6 && Math.abs(mine.v) < 2
-  const touching = active && !crashed && bumped > 0
+  /* The braking cue matters more than what has just happened: LIFT is never hidden by CONTACT. */
+  const touching = active && !crashed && bumped > 0 && !cue?.lift
   const words = crashed || sliding || offRoad || stuck || touching
   hud.cue.classList.toggle("hidden", !(active && (cue || words)))
   hud.cue.classList.toggle("lift", Boolean(active && cue?.lift) && !words)
