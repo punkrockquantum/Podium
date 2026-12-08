@@ -201,11 +201,14 @@ test("on a phone: two thumbs really drive the car (steer while accelerating, GO 
     await page.touch("touchMove", [{ x: go.x, y: go.y, id: 1 }, { x: steer.x + steer.width * 0.3, y: steer.y, id: 2 }])
     await page.waitFor(`Number(document.getElementById("driveView").dataset.lat) < ${steering.lat - 0.5}`, 6000, "sliding the thumb right to steer right")
     assert.match(await page.evaluate(`document.getElementById("padKnob").style.transform`), /^translateX\(\d/, "the knob follows the thumb")
-    /* Lift the left thumb: the knob springs back, the car follows the road. */
-    await page.touch("touchEnd", [{ x: go.x, y: go.y, id: 1 }])
+    /* Lift both thumbs: the knob springs back and GO goes out. */
+    await page.touch("touchEnd", [])
     await sleep(300)
     assert.equal(await page.evaluate(`document.getElementById("padKnob").style.transform`), "")
-    /* Slide the right thumb down from GO to BRAKE: the car stops. */
+    assert.equal(await page.evaluate(`document.getElementById("padGo").classList.contains("on")`), false)
+    /* The right thumb on GO again, then slid down to BRAKE without lifting: the car stops. */
+    await page.touch("touchStart", [{ x: go.x, y: go.y, id: 1 }])
+    await sleep(300)
     await page.touch("touchMove", [{ x: brake.x, y: brake.y, id: 1 }])
     await page.waitFor(`document.getElementById("padBrake").classList.contains("on") && Number(document.getElementById("driveView").dataset.speed) <= 0`, 8000, "BRAKE to stop")
     await page.touch("touchEnd", [])

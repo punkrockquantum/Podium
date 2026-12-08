@@ -520,7 +520,8 @@ test("the grid is the ladder, and every car has an autopilot run that follows fr
 test("a driver's reports are checked against the clock and what the car could possibly have done", () => {
   const g = { id: "t1", name: "A", color: "#fff", slot: 2, seconds: 0.3, points: 25, done: 1, car: { aero: 1.04, power: 1, consistency: 1, pitwall: 1 }, hold: 0 }
   const line = timelineFor(g)
-  const setup = carSetup(g.car)
+  /* The best anyone could do in this car: the whole racing line, every corner at its full speed, braking at the last moment. */
+  const setup = carSetup(g.car, { share: 1 })
   /* A perfect driver, reporting four times a second, is never refused: the ceiling leaves room for the best a human could do. */
   const car = createCar({ slot: g.slot })
   let last = null
@@ -528,7 +529,7 @@ test("a driver's reports are checked against the clock and what the car could po
   while (!car.finished) {
     step(car, setup, perfect(car, setup))
     if (Math.round(car.t / DT) % 15 === 0 || car.finished) {
-      const report = { d: car.dist, v: car.v, ft: car.finishT }
+      const report = { d: car.dist, v: car.v, ft: car.finishT, l: car.lat, x: 0 }
       assert.equal(reportProblem(g, line, last, report, car.t + 0.05), null, `a perfect driver at ${car.t.toFixed(2)} s`)
       last = report
       reports += 1
@@ -549,6 +550,16 @@ test("a driver's reports are checked against the clock and what the car could po
   assert.match(reportProblem(g, line, null, { ...ok, d: -500 }, t), /not on the circuit/)
   assert.match(reportProblem(g, line, null, { ...ok, d: RACE_M + 500 }, 200), /not on the circuit/)
   for (const junk of [{ d: NaN, v: 1 }, { d: 1, v: Infinity }, { d: "1", v: 1 }, { d: 1, v: 1, ft: "soon" }, {}]) assert.match(reportProblem(g, line, null, junk, t), /a distance and a speed/)
+  /* Where the car is across the road, and whether it has crashed: optional, and bounded when given. */
+  for (const l of [0, 3.2, -WALL_M, WALL_M]) assert.equal(reportProblem(g, line, null, { ...ok, l }, t), null, `${l} m across the road`)
+  for (const l of [WALL_M + 1, -40, 1e9, NaN, Infinity, "left", null, {}]) assert.match(reportProblem(g, line, null, { ...ok, l }, t), /not on the circuit/, `a lateral position of ${JSON.stringify(l)}`)
+  for (const x of [0, 1]) assert.equal(reportProblem(g, line, null, { ...ok, l: 8.8, x }, t), null)
+  for (const x of [2, -1, 0.5, "yes", null, NaN, []]) assert.match(reportProblem(g, line, null, { ...ok, x }, t), /A crash is 0 or 1/, `a crash flag of ${JSON.stringify(x)}`)
+  assert.equal(reportProblem(g, line, null, ok, t), null, "a report from a page that knows neither still stands")
+  /* The officials' view carries both for a driven car, and neither for one on autopilot. */
+  assert.deepEqual(carAt(g, line, { d: 500, v: 50, at: t, ft: null, l: 3.2, x: 1 }, t + 0.2), { id: "t1", d: 500, v: 50, f: null, m: "d", at: t, l: 3.2, x: 1 })
+  assert.deepEqual(Object.keys(carAt(g, line, { d: 500, v: 50, at: t, ft: null }, t + 0.2)).sort(), ["at", "d", "f", "id", "m", "v"], "an old-style report shows as before")
+  assert.deepEqual(Object.keys(carAt(g, line, { d: 500, v: 50, at: t, ft: null, l: 3.2, x: 1 }, t + DROP_S + 1)).sort(), ["d", "f", "id", "m", "v"], "once the autopilot has the car it holds its own line, and is not crashed")
   /* Before lights out a car reports from its slot, standing still, or not at all. */
   assert.equal(reportProblem(g, line, null, { d: -2 * GRID_GAP_M, v: 0 }, -2), null)
   assert.match(reportProblem(g, line, null, { d: 5, v: 20 }, -2), /lights are still on/)

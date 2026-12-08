@@ -135,7 +135,7 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
       /** Press and release a key, as a keyboard does (`code` as in KeyboardEvent.code: "ArrowUp", "Space", "KeyW"). */
       keyDown: (code) => keyEvent("rawKeyDown", code),
       keyUp: (code) => keyEvent("keyUp", code),
-      /** Fingers on a touch screen: `type` is touchStart, touchMove or touchEnd; `points` are the fingers now down ([{ x, y, id }]; none for the last touchEnd). */
+      /** Fingers on a touch screen: `type` is touchStart or touchMove with every finger now down in `points` ([{ x, y, id }]), or touchEnd with none, which lifts them all. */
       touch: (type, points = []) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p) => ({ x: p.x, y: p.y, id: p.id, radiusX: 12, radiusY: 12, force: 1 })) }, sessionId),
       /** Make this the visible tab: only a visible tab animates, so a page that draws every frame needs it. */
       async front() {

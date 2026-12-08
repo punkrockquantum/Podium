@@ -627,10 +627,26 @@ test("the race: started by the host, five lights, every car live from the clock,
   const accepted = await report({ d: good, v: 61.5 })
   assert.equal(accepted.status, 200)
   assert.deepEqual(accepted.json.cars[0].id === a.id && [accepted.json.cars[0].d, accepted.json.cars[0].v, accepted.json.cars[0].m], [Math.round(good * 10) / 10, 61.5, "d"], "the answer to a report is the live race, with the report in it")
+  assert.deepEqual(Object.keys(accepted.json.cars[0]).sort(), ["at", "d", "f", "id", "m", "v"], "a report from a page that sends only distance and speed still works, and shows as before")
   assert.equal((await report({ d: good + 400, v: 61.5 })).status, 200, "reports closer together than a sixteenth of a second are not looked at")
   assert.equal((await call("/api/race/live")).json.cars[0].d, Math.round(good * 10) / 10)
   await new Promise((resolve) => setTimeout(resolve, 80))
   assert.match((await report({ d: good - 50, v: 61.5 })).json.error, /cannot go backwards/)
+  /* Where the car is across the road, and a crash: optional, bounded, and shown to every screen. Hostile ones are refused and change nothing. */
+  for (const bad of [{ l: 40 }, { l: -1e6 }, { l: "left" }, { l: {} }, { x: 7 }, { x: "crash" }, { l: 2, x: -1 }]) {
+    const refused = await report({ d: good + 1, v: 60, ...bad })
+    assert.equal(refused.status, 422, JSON.stringify(bad))
+    assert.match(refused.json.error, /not on the circuit|A crash is 0 or 1/)
+  }
+  assert.equal((await call("/api/race/live")).json.cars[0].d, Math.round(good * 10) / 10, "a refused report moves nothing")
+  const across = await report({ d: good + 2, v: 12, l: 8.94, x: 1 })
+  assert.equal(across.status, 200)
+  assert.deepEqual([across.json.cars[0].l, across.json.cars[0].x, across.json.cars[0].m], [8.9, 1, "d"], "the car is at the barrier, crashed, and still its driver's")
+  assert.deepEqual([across.json.cars[1].l, across.json.cars[1].x], [undefined, undefined], "a car on autopilot has neither")
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  const recovered = await report({ d: good + 2, v: 0, l: 3.9, x: false })
+  assert.deepEqual([recovered.status, recovered.json.cars[0].l, recovered.json.cars[0].x], [200, 3.9, undefined], "three seconds later it is back on the tarmac")
+  assert.ok(JSON.stringify(recovered.json).length < 400, "the live race stays small")
   assert.equal((await stateNow()).version, savedVersion, "nothing about the live race touches the saved game or its version")
   assert.equal((await stateNow()).race.result, null)
 
@@ -638,7 +654,9 @@ test("the race: started by the host, five lights, every car live from the clock,
   fastForward(app, 5)
   const t2 = (Date.now() - app.getState().race.startsAt) / 1000
   const here = distanceAt(lines[a.id], t2) + 20
-  assert.equal((await report({ d: here, v: 60 })).status, 200)
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  const resumed = await report({ d: here, v: 60 })
+  assert.equal(resumed.status, 200, resumed.json.error)
   assert.equal((await call("/api/race/live")).json.cars[0].m, "d")
   fastForward(app, 4)
   const quiet = (await call("/api/race/live")).json.cars[0]
