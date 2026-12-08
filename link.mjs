@@ -36,15 +36,14 @@ export function startLink(app, { fetch = globalThis.fetch, pin = () => "", log =
   let quietSince = now()
   let said = ""
 
-  /** One line in the launcher window whenever the link changes state: the same words as the indicator. */
+  /** One line in the launcher window whenever the link changes state, in the indicator's words. Changes waiting come and go with every tap: the window only says that the link is up. */
   const say = () => {
-    const words = linkWords(link.info())
-    const line = `${words.text}.${words.tone === "ok" || words.tone === "waiting" ? "" : ` ${words.more}`}`
-    /* While linked, "N changes waiting" comes and goes with every tap: the window only says that the link is up. */
-    const key = words.tone === "waiting" ? "ok" : words.tone
+    const info = link.info()
+    const key = !info.host ? "off" : info.status === "ok" ? "ok" : `${info.status} ${info.detail}`
     if (key === said) return
     said = key
-    log(key === "ok" ? `Linked to the main host ${link.host()}: what is done on this computer goes there, and its game comes here.` : line)
+    const words = linkWords(info)
+    log(info.status === "ok" && info.host ? `Linked to the main host ${info.host}: what is done on this computer goes there, and its game comes here.` : `${words.text}${/[.\u2026]$/.test(words.text) ? "" : "."} ${words.more}`)
   }
 
   async function exchange(out) {

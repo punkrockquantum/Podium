@@ -202,8 +202,9 @@ const shortText = (value, max) => (typeof value === "string" && value.length <= 
 function cleanOp(raw) {
   if (!raw || typeof raw !== "object" || !SYNC_OPS.includes(raw.op)) return null
   const at = Number.isFinite(raw.at) && raw.at > 0 ? raw.at : 0
-  if (raw.op === "team") return TEAM_ID.test(String(raw.ref)) && shortText(raw.name, 200) !== null ? { op: "team", ref: raw.ref, name: raw.name } : null
-  if (!TEAM_ID.test(String(raw.team))) return null
+  const isId = (value) => typeof value === "string" && TEAM_ID.test(value)
+  if (raw.op === "team") return isId(raw.ref) && shortText(raw.name, 200) !== null ? { op: "team", ref: raw.ref, name: raw.name } : null
+  if (!isId(raw.team)) return null
   if (raw.op === "enter") return { op: "enter", team: raw.team, at }
   if (!STATION_IDS.includes(raw.station)) return null
   if (raw.op === "lock") return shortText(raw.key, 24) && shortText(raw.value, 24) ? { op: "lock", team: raw.team, station: raw.station, key: raw.key, value: raw.value, at } : null
@@ -213,7 +214,8 @@ function cleanOp(raw) {
 /** Saved link bookkeeping, checked field by field: a damaged or hand-edited save can never put anything else there. */
 function migrateSync(saved) {
   const from = plainObject(saved)
-  const ids = (map) => Object.fromEntries(Object.entries(plainObject(map)).filter(([a, b]) => TEAM_ID.test(a) && TEAM_ID.test(String(b))).slice(-SYNC_REFS_MAX))
+  const isId = (value) => typeof value === "string" && TEAM_ID.test(value)
+  const ids = (map) => Object.fromEntries(Object.entries(plainObject(map)).filter(([a, b]) => isId(a) && isId(b)).slice(-SYNC_REFS_MAX))
   return {
     host: cleanMainHost(from.host).host || "",
     via: cleanMainHost(from.via).host || "",
@@ -221,9 +223,9 @@ function migrateSync(saved) {
     full: from.full !== false,
     queue: (Array.isArray(from.queue) ? from.queue : []).map(cleanOp).filter(Boolean).slice(0, SYNC_QUEUE_MAX),
     moved: ids(from.moved),
-    notes: (Array.isArray(from.notes) ? from.notes : []).filter((n) => n && Number.isFinite(n.at) && typeof n.text === "string").map((n) => ({ at: n.at, team: TEAM_ID.test(String(n.team)) ? n.team : "", name: oneLine(n.name, TEAM_NAME_MAX), text: oneLine(n.text, 240) })).slice(0, SYNC_NOTES_MAX),
+    notes: (Array.isArray(from.notes) ? from.notes : []).filter((n) => n && Number.isFinite(n.at) && typeof n.text === "string").map((n) => ({ at: n.at, team: isId(n.team) ? n.team : "", name: oneLine(n.name, TEAM_NAME_MAX), text: oneLine(n.text, 240) })).slice(0, SYNC_NOTES_MAX),
     refs: ids(from.refs),
-    gone: (Array.isArray(from.gone) ? from.gone : []).filter((id) => TEAM_ID.test(String(id))).slice(-SYNC_REFS_MAX),
+    gone: (Array.isArray(from.gone) ? from.gone : []).filter(isId).slice(-SYNC_REFS_MAX),
   }
 }
 
@@ -782,7 +784,8 @@ export function createApp({ dataDir = join(ROOT, "data"), env = process.env, sto
     const t = op.op === "team" ? null : state.teams.find((x) => x.id === op.team)
     const name = op.op === "team" ? cleanTeamName(op.name).slice(0, TEAM_NAME_MAX) : t?.name || ""
     if (op.op === "team") return addNote(op.ref, name, `${name} was not added on the main host. ${error}`)
-    if (!t) return addNote(op.team, name, "The host removed this team on the main host.")
+    /* The team is gone: said once, unless the screen has already been told why (its creation was refused). */
+    if (!t) return state.sync.notes.some((n) => n.team === op.team) ? undefined : addNote(op.team, name, "The host removed this team on the main host.")
     if (op.op === "lock") {
       const d = decision(op.key)
       const kept = d?.options.find((o) => o.id === t.choices[op.key])
