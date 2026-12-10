@@ -1,0 +1,48 @@
+.capture-dialog {
+  color: var(--ink); background: white; border: 1px solid var(--line); padding: 0;
+  width: min(94vw, 630px); max-height: 88dvh; border-radius: 15px; box-shadow: 0 20px 70px #112c2933;
+}
+.capture-dialog::backdrop { background: #102a285c; }
+.capture-heading, .capture-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 18px 25px; background: var(--surface);
+}
+.capture-heading { border-bottom: 1px solid var(--line); }
+.capture-heading h2 { font: 30px/1.1 var(--serif); margin: 0; letter-spacing: -.03em; }
+.capture-heading .eyebrow { overflow-wrap: anywhere; }
+.capture-body { padding: 22px 25px 8px; display: grid; gap: 16px; }
+.capture-footer { justify-content: flex-end; flex-wrap: wrap; }
+.capture-hint, .capture-field small, .capture-notice {
+  color: var(--muted); font-size: 13px; line-height: 1.55; margin: 0;
+}
+.capture-notice { color: var(--teal-dark); background: var(--pale); padding: 10px 15px; border-radius: 8px; margin: 8px 25px 0; }
+.capture-notice:empty { display: none; }
+.capture-field { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: 13px; font-weight: 650; }
+.capture-field small { font-size: 12px; font-weight: 400; }
+.capture-field :is(input, select, textarea) {
+  width: 100%; min-width: 0; color: var(--ink); border: 1px solid #b5c5b9; border-radius: 6px;
+  padding: 9px; font: 400 14px/1.4 var(--sans); background: white;
+}
+.capture-field textarea { resize: vertical; }
+.capture-box, .source-preview { background: #f5f8f3; border: 1px solid var(--line); border-radius: 9px; padding: 15px; }
+.capture-box { display: grid; gap: 10px; }
+.capture-box .eyebrow { margin-bottom: 0; }
+.capture-box > .atlas-btn, .capture-body > .atlas-btn { justify-self: start; }
+.capture-actions, .connection-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.connection-tabs button[aria-current] { border-color: var(--teal); background: var(--pale); color: var(--teal-dark); }
+.connection-state { color: var(--teal-dark); font-size: 13px; font-weight: 650; }
+.connection-state::before { content: "● "; }
+.endpoint { overflow-wrap: anywhere; font-weight: 400; }
+.device-code { font-size: 26px; letter-spacing: .13em; }
+.facts-grid, .review-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.review-meta { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+.capture-subtitle { font-size: 17px; margin: 4px 0 -8px; }
+.source-preview summary { cursor: pointer; font-weight: 650; font-size: 13px; }
+.source-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; margin: 12px 0 0; font: 13px/1.5 var(--sans); }
+.mail-list { display: grid; gap: 5px; max-height: 230px; overflow-y: auto; }
+.mail-list button { justify-content: start; text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .capture-dialog { max-height: 92dvh; }
+  .capture-heading, .capture-footer, .capture-body { padding-inline: 16px; }
+  .review-meta { grid-template-columns: 1fr; }
+}
