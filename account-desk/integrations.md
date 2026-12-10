@@ -6,8 +6,8 @@ Create one `createIntegrations({ env = process.env, fetchImpl = fetch } = {})` p
 | --- | --- |
 | `getSettings()` | `{ cursorAgentId, cursorKeySet, microsoftClientId, microsoftTenant, microsoftConnected }` (sync) |
 | `updateSettings({ cursorAgentId?, cursorApiKey?, microsoftClientId?, microsoftTenant? })` | Same as `getSettings()` (sync). Omit to keep, empty string to clear. The secret is write-only. Changing provider settings invalidates that provider’s handles/session. |
-| `sendFollowUp({ accountId, prompt })` | `{ runId, status }`. Sends exactly that prompt to the configured existing agent. **Explicit send only**; no automatic retries (a lost response may mean it was sent). |
-| `getFollowUp({ accountId, runId })` | `{ runId, status, reply, truncated }`. `reply` is plain text from this finished run only, or `null`. Only the last 128 locally submitted runs are eligible, scoped to their account and current settings. |
+| `sendFollowUp({ accountId, prompt })` | `{ runId, status }`. Sends exactly that prompt to the configured existing agent in plan mode. **Explicit send only**; no automatic retries (a lost response may mean it was sent). |
+| `getFollowUp({ accountId, runId })` | `{ runId, status, reply, truncated, prompt? }`. `reply` is plain text from this finished run only, or `null`; a nonempty reply includes the original submitted prompt for attribution. Only the last 128 locally submitted runs are eligible, scoped to their account and current settings. |
 | `startMicrosoftSignIn()` | `{ userCode, verificationUri, expiresAt, retryAfterMs }`. Display the short user code and link only during sign-in. `expiresAt` is epoch milliseconds. Replaces any prior session. |
 | `pollMicrosoftSignIn()` | `{ status: "pending", retryAfterMs }` or `{ status: "connected" }`. Poll only for a user-started sign-in; wait at least the indicated interval. Denial/expiry rejects and ends the flow. |
 | `disconnectMicrosoft()` | Safe settings (sync). Drops local tokens, pending sign-in and selections; does not revoke Entra consent. |

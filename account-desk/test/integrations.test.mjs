@@ -66,12 +66,12 @@ test('Cursor sends one requested follow-up to an existing agent and reads only i
   assert.equal(calls[0].url.href, ORIGIN);
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].headers.get('authorization'), 'Bearer cursor-fixture');
-  assert.deepEqual(JSON.parse(calls[0].body), { prompt: { text: prompt } });
+  assert.deepEqual(JSON.parse(calls[0].body), { mode: 'plan', prompt: { text: prompt } });
   await assert.rejects(api.getFollowUp({ accountId: 'B', runId: run.id }), matches('unknown_run'));
   await assert.rejects(api.getFollowUp({ accountId: 1, runId: '../other' }), matches('unknown_run'));
   assert.equal(calls.length, 1);
   assert.deepEqual(await api.getFollowUp({ accountId: '1', ...ref }), { runId: run.id, status: 'RUNNING', reply: null, truncated: false });
-  assert.deepEqual(await api.getFollowUp({ accountId: 1, ...ref }), { runId: run.id, status: 'FINISHED', reply: 'Only this reply', truncated: false });
+  assert.deepEqual(await api.getFollowUp({ accountId: 1, ...ref }), { runId: run.id, status: 'FINISHED', prompt, reply: 'Only this reply', truncated: false });
   assert.deepEqual(calls.slice(1).map(c => [c.method, c.url.href]), [['GET', `${ORIGIN}/${run.id}`], ['GET', `${ORIGIN}/${run.id}`]]);
   for (const c of calls) {
     assert.equal(c.redirect, 'error');

@@ -155,25 +155,27 @@ export function createIntegrations({ fetchImpl = fetch, env = process.env, now =
     if (!validString(prompt, 64_000) || !prompt.trim()) invalid('Provide a non-empty follow-up of at most 64,000 characters.');
     const active = runs;
     const { data } = await request(cursorEndpoint(), {
-      method: 'POST', headers: cursorHeaders(), body: JSON.stringify({ prompt: { text: prompt } }),
+      method: 'POST', headers: cursorHeaders(), body: JSON.stringify({ mode: 'plan', prompt: { text: prompt } }),
     }, { sending: true });
     const run = data.run;
     if (active !== runs || !validString(run?.id, 200) || !PATH_ID.test(run.id) || run.agentId !== settings.cursorAgentId
         || !RUN_STATES.has(run.status) || active.has(run.id)) {
       uncertain();
     }
-    remember(runs, run.id, account, 128);
+    remember(runs, run.id, { account, prompt }, 128);
     return { runId: run.id, status: run.status };
   }
   async function getFollowUp({ accountId, runId } = {}) {
     const account = accountKey(accountId);
     const active = runs;
-    if (active.get(runId) !== account) fail(404, 'unknown_run', 'No follow-up for this account and run.');
+    const submitted = active.get(runId);
+    if (submitted?.account !== account) fail(404, 'unknown_run', 'No follow-up for this account and run.');
     const { data } = await request(`${cursorEndpoint()}/${runId}`, { method: 'GET', headers: cursorHeaders() });
-    if (active !== runs || active.get(runId) !== account) stale();
+    if (active !== runs || active.get(runId) !== submitted) stale();
     if (data.id !== runId || data.agentId !== settings.cursorAgentId || !RUN_STATES.has(data.status)) malformed();
     const reply = data.status === 'FINISHED' && typeof data.result === 'string' ? data.result : null;
-    return { runId, status: data.status, reply: reply?.slice(0, TEXT_LIMIT).toWellFormed() ?? null, truncated: (reply?.length ?? 0) > TEXT_LIMIT };
+    return { runId, status: data.status, ...(reply ? { prompt: submitted.prompt } : {}),
+      reply: reply?.slice(0, TEXT_LIMIT).toWellFormed() ?? null, truncated: (reply?.length ?? 0) > TEXT_LIMIT };
   }
 
   async function entra(part, fields, options) {
