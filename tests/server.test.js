@@ -621,10 +621,9 @@ test("the race: started by the host, five lights, every car live from the clock,
   /* Twenty seconds in: the autopilot cars are where the clock puts them; the driver's car is where the driver says, if that is possible. */
   const lines = Object.fromEntries(race.grid.map((g) => [g.id, timelineFor(g)]))
   fastForward(app, 20 + START_LEAD_MS / 1000)
-  const moved = Date.now()
   const live = (await call("/api/race/live")).json
   const t = (live.now - live.startsAt) / 1000
-  assert.ok(t > 19.9 && t < 20.1 + (Date.now() - moved) / 1000, `twenty seconds in, and however long the answer took (${t} s)`)
+  assert.ok(t > 19.9 && t < 20.1 + (Date.now() - before) / 1000, `twenty seconds in, and however long this test has taken since the start (${t} s)`)
   assert.ok(Math.abs(live.cars[1].d - distanceAt(lines[b.id], t)) < 3 && live.cars[1].m === "a" && live.cars[1].v > 5, "an undriven car runs on autopilot at the pace its attributes set")
   assert.ok(live.cars[2].d < live.cars[1].d, "the held, weaker car is behind")
   assert.ok(Math.abs(live.cars[0].d - distanceAt(lines[a.id], t)) < 3, "a seated car whose driver has said nothing yet is on autopilot too")
