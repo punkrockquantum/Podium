@@ -78,19 +78,8 @@ async function roll(page, there, label, { hold = null, go = "ArrowUp" } = {}) {
   }
 }
 
-/**
- * Have the page itself note something the first time a condition holds, so that a moment that
- * passes is not missed by a test that was kept waiting. `condition` and `note` are JavaScript in
- * the page, with the car as `c`. Returns a function that waits for the note and gives it back.
- */
-async function witness(page, name, condition, note) {
-  const key = JSON.stringify(`__${name}`)
-  await page.evaluate(`(() => { const timer = setInterval(() => { ${CAR}; if (!(${condition})) return; window[${key}] = ${note}; clearInterval(timer) }, 40); return true })()`)
-  return async (label, ms = 30_000) => {
-    await page.waitFor(`window[${key}]`, ms, label)
-    return page.evaluate(`window[${key}]`)
-  }
-}
+/** A note the page makes of its car (`c`) the first time `condition` holds: see witness() in the Chrome helper. */
+const witness = (page, name, condition, note) => page.witness(name, condition, note, CAR)
 
 let server
 let base

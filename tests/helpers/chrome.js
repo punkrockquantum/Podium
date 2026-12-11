@@ -124,25 +124,40 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
       late.unref()
       on(sessionId, "Page.loadEventFired", () => { clearTimeout(late); resolve() })
     })
+    /** Wait until `expression` is truthy (polling), or fail after `ms` on a healthy machine (PATIENCE times that on any). */
+    const waitFor = async (expression, ms = 8000, label = expression) => {
+      const until = Date.now() + ms * PATIENCE
+      for (;;) {
+        if (await evaluate(`Boolean(${expression})`)) return true
+        if (Date.now() >= until) throw new Error(`timed out waiting for ${label}`)
+        await sleep(50)
+      }
+    }
     return {
       sessionId,
       errors,
       evaluate,
+      waitFor,
+      /**
+       * Have the page itself note something the first time `condition` holds, so that a moment
+       * that passes (five start lights, a three-second crash) is not missed by a test that was
+       * kept waiting. `condition` and `note` are JavaScript in the page, after the statements in
+       * `scope`. Returns a function that waits for the note and gives it back.
+       */
+      async witness(name, condition, note = "true", scope = "") {
+        const key = JSON.stringify(`__witness_${name}`)
+        await evaluate(`(() => { const timer = setInterval(() => { ${scope}; if (!(${condition})) return; window[${key}] = ${note}; clearInterval(timer) }, 40); return true })()`)
+        return async (label = name, ms = 30_000) => {
+          await waitFor(`window[${key}]`, ms, label)
+          return evaluate(`window[${key}]`)
+        }
+      },
       async goto(url) {
         const done = loaded(url)
         done.catch(() => {})
         await send("Page.navigate", { url }, sessionId)
         await done
         await sleep(150)
-      },
-      /** Wait until `expression` is truthy (polling), or fail after `ms` on a healthy machine (PATIENCE times that on any). */
-      async waitFor(expression, ms = 8000, label = expression) {
-        const until = Date.now() + ms * PATIENCE
-        for (;;) {
-          if (await evaluate(`Boolean(${expression})`)) return true
-          if (Date.now() >= until) throw new Error(`timed out waiting for ${label}`)
-          await sleep(50)
-        }
       },
       async click(selector) {
         await evaluate(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n) throw new Error("no element " + ${JSON.stringify(selector)}); n.click(); return true })()`)

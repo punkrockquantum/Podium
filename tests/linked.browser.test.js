@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createApp, DEFAULT_PINS } from "../server.mjs"
 import { startLink } from "../link.mjs"
-import { findChrome, launchChrome } from "./helpers/chrome.js"
+import { findChrome, launchChrome, PATIENCE } from "./helpers/chrome.js"
 
 const skip = findChrome() ? false : "Chrome is not installed (set PODIUM_CHROME)"
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -44,7 +44,7 @@ async function serve({ dir, mainHost, port = 0 }) {
   }
 }
 
-test("three servers: a table finished on one linked computer shows on the main host's projector and on the other computer's hub; the main host stops and play carries on, waiting, with nothing moving; it comes back and the change arrives", { skip, timeout: 150_000 }, async () => {
+test("three servers: a table finished on one linked computer shows on the main host's projector and on the other computer's hub; the main host stops and play carries on, waiting, with nothing moving; it comes back and the change arrives", { skip, timeout: 900_000 }, async () => {
   const dirs = await Promise.all([0, 1, 2].map(() => mkdtemp(join(tmpdir(), "podium-linked-"))))
   let main = await serve({ dir: dirs[0] })
   const a = await serve({ dir: dirs[1], mainHost: main.base })
@@ -149,7 +149,7 @@ test("three servers: a table finished on one linked computer shows on the main h
   }
 })
 
-test("Host controls, the projector and Drive on a linked computer: the event is run from the main host, and each says so and gives the way there", { skip, timeout: 120_000 }, async () => {
+test("Host controls, the projector and Drive on a linked computer: the event is run from the main host, and each says so and gives the way there", { skip, timeout: 900_000 }, async () => {
   const dirs = await Promise.all([0, 1].map(() => mkdtemp(join(tmpdir(), "podium-linked-"))))
   const main = await serve({ dir: dirs[0] })
   const a = await serve({ dir: dirs[1], mainHost: "" })
@@ -196,7 +196,7 @@ test("Host controls, the projector and Drive on a linked computer: the event is 
     await host.click("#upgradeDialog .upgrade-option")
     await host.waitFor(`document.querySelector('[data-cell="${team.id}-dc"] .upgrade-tag')`, 10_000, "the upgrade in the grid")
     await post(a.base, `/api/teams/${team.id}/enter`, {})
-    const until = Date.now() + 15_000
+    const until = Date.now() + 15_000 * PATIENCE
     while (Date.now() < until && !(main.app.getState().teams[0]?.upgrades.dc && main.app.getState().teams[0]?.entered)) await sleep(200)
     assert.ok(main.app.getState().teams[0].upgrades.dc && main.app.getState().teams[0].entered, "the upgrade and the entry are on the main host")
 
