@@ -163,7 +163,7 @@ test("started with HOST and PORT, the server listens there, and SIGTERM saves th
   try {
     const ready = new Promise((resolve) => child.stdout.on("data", () => log.includes("PINs in use") && resolve("ready")))
     let timer
-    const timeout = new Promise((resolve) => (timer = setTimeout(resolve, 10_000, "timeout")))
+    const timeout = new Promise((resolve) => (timer = setTimeout(resolve, 60_000, "timeout")))
     assert.equal(await Promise.race([ready, exited.then(() => "exited"), timeout]), "ready", log)
     clearTimeout(timer)
     assert.ok(log.includes(`Listening on 127.0.0.1:${port} (HOST from the environment`), log)

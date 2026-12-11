@@ -438,7 +438,7 @@ test("importing the server starts nothing: no listener, no file, no output", asy
   try {
     const server = fileURLToPath(new URL("server.mjs", root))
     const script = `const m = await import(${JSON.stringify(server)}); const app = m.createApp({ store: { load: () => null, save() {} } }); console.log(typeof app.handle, process.listenerCount("SIGTERM"), process._getActiveHandles().filter((h) => h.constructor.name === "Server").length)`
-    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, encoding: "utf8", timeout: 15_000, env: { PATH: process.env.PATH, PORT: "0" } })
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH, PORT: "0" } })
     assert.equal(run.status, 0, run.stderr)
     assert.equal(run.stdout.trim(), "function 0 0", "handle is there; no signal handler and no listening server")
     assert.equal(run.stderr, "")

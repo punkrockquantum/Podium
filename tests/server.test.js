@@ -619,11 +619,12 @@ test("the race: started by the host, five lights, every car live from the clock,
   assert.equal((await call("/api/race/report", { team: a.id, token: seatA, d: 30, v: 20 })).status, 422, "no jump starts")
 
   /* Twenty seconds in: the autopilot cars are where the clock puts them; the driver's car is where the driver says, if that is possible. */
-  fastForward(app, 20 + START_LEAD_MS / 1000)
   const lines = Object.fromEntries(race.grid.map((g) => [g.id, timelineFor(g)]))
+  fastForward(app, 20 + START_LEAD_MS / 1000)
+  const moved = Date.now()
   const live = (await call("/api/race/live")).json
   const t = (live.now - live.startsAt) / 1000
-  assert.ok(Math.abs(t - 20) < 0.5)
+  assert.ok(t > 19.9 && t < 20.1 + (Date.now() - moved) / 1000, `twenty seconds in, and however long the answer took (${t} s)`)
   assert.ok(Math.abs(live.cars[1].d - distanceAt(lines[b.id], t)) < 3 && live.cars[1].m === "a" && live.cars[1].v > 5, "an undriven car runs on autopilot at the pace its attributes set")
   assert.ok(live.cars[2].d < live.cars[1].d, "the held, weaker car is behind")
   assert.ok(Math.abs(live.cars[0].d - distanceAt(lines[a.id], t)) < 3, "a seated car whose driver has said nothing yet is on autopilot too")
@@ -639,11 +640,20 @@ test("the race: started by the host, five lights, every car live from the clock,
   assert.equal((await report({ d: "far", v: 60 })).status, 422)
   assert.equal((await report({ d: 700, v: 999 })).status, 422)
   const good = distanceAt(lines[a.id], t) + 30
-  const accepted = await report({ d: good, v: 61.5 })
+  /* Two reports, one straight after the other. (On a busy machine "straight after" can be longer than the sixteenth of a second this is about: the pair is then sent again.) */
+  let accepted, hasty, apart
+  for (let tries = 0; tries < 100 && !(apart < 50); tries++) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, 80))
+    const sent = Date.now()
+    accepted = await report({ d: good, v: 61.5 })
+    hasty = await report({ d: good + 400, v: 61.5 })
+    apart = Date.now() - sent
+  }
+  assert.ok(apart < 50, `two reports reached the server within a sixteenth of a second of each other (${apart} ms)`)
   assert.equal(accepted.status, 200)
   assert.deepEqual(accepted.json.cars[0].id === a.id && [accepted.json.cars[0].d, accepted.json.cars[0].v, accepted.json.cars[0].m], [Math.round(good * 10) / 10, 61.5, "d"], "the answer to a report is the live race, with the report in it")
   assert.deepEqual(Object.keys(accepted.json.cars[0]).sort(), ["at", "d", "f", "id", "m", "v"], "a report from a page that sends only distance and speed still works, and shows as before")
-  assert.equal((await report({ d: good + 400, v: 61.5 })).status, 200, "reports closer together than a sixteenth of a second are not looked at")
+  assert.equal(hasty.status, 200, "reports closer together than a sixteenth of a second are not looked at")
   assert.equal((await call("/api/race/live")).json.cars[0].d, Math.round(good * 10) / 10)
   await new Promise((resolve) => setTimeout(resolve, 80))
   assert.match((await report({ d: good - 50, v: 61.5 })).json.error, /cannot go backwards/)

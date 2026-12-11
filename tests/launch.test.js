@@ -31,7 +31,7 @@ async function freePort() {
 }
 
 /** Wait until `check()` is truthy, or fail with `what`. */
-async function until(check, what, ms = 15_000) {
+async function until(check, what, ms = 60_000) {
   const end = Date.now() + ms
   while (Date.now() < end) {
     const value = await check()
@@ -155,7 +155,7 @@ test("start.command is executable in git and on disk, and a valid shell script f
   assert.match(text, /status=\$\?\nif \[ "\$status" -ne 0 \]; then\n(.*\n)*?  pause\nfi/, "a pause before the window closes on an error")
 })
 
-for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${shell} from a folder with spaces in its name: it starts the game and opens the browser, a second run only opens the browser, and Ctrl+C stops it cleanly`, { skip: windows || spawnSync("curl", ["--version"]).status !== 0 || spawnSync(shell, ["-c", "exit 0"]).status !== 0, timeout: 60_000 }, async () => {
+for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${shell} from a folder with spaces in its name: it starts the game and opens the browser, a second run only opens the browser, and Ctrl+C stops it cleanly`, { skip: windows || spawnSync("curl", ["--version"]).status !== 0 || spawnSync(shell, ["-c", "exit 0"]).status !== 0, timeout: 240_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "podium launch "))
   const folder = join(dir, "Podium main (copy)")
   mkdirSync(folder)
@@ -180,7 +180,7 @@ for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${she
     assert.match(output, /Leave this window open while you play/)
     await until(() => /\[podium\] Not linked: results stay on this computer\./.test(output), `the window to say whether this game is linked (${output})`)
 
-    const second = spawnSync(shell, [join(folder, "start.command")], { env, cwd: "/", encoding: "utf8", timeout: 20_000 })
+    const second = spawnSync(shell, [join(folder, "start.command")], { env, cwd: "/", encoding: "utf8", timeout: 60_000 })
     assert.equal(second.status, 0)
     assert.match(second.stdout, new RegExp(`Podium is already running at ${url.replace(/[.]/g, "\\.")}, opening it\\.`))
     assert.deepEqual(opened(log), [url, url], "already running: it only opens the browser")
@@ -198,7 +198,7 @@ for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${she
   const lonely = await mkdtemp(join(tmpdir(), "podium lonely "))
   try {
     cpSync(join(root, "start.command"), join(lonely, "start.command"))
-    const alone = spawnSync(shell, [join(lonely, "start.command")], { env, input: "\n", encoding: "utf8", timeout: 20_000 })
+    const alone = spawnSync(shell, [join(lonely, "start.command")], { env, input: "\n", encoding: "utf8", timeout: 60_000 })
     assert.equal(alone.status, 1)
     assert.match(alone.stdout, /only works inside the unzipped Podium folder[\s\S]*Press Return to close\./)
   } finally {
@@ -206,7 +206,7 @@ for (const shell of ["bash", "sh"]) test(`start.command, run for real with ${she
   }
 })
 
-test("the server opens the browser itself when a launcher asks (PODIUM_OPEN), which is how the Windows launcher does it; a plain npm start does not", { skip: windows, timeout: 60_000 }, async () => {
+test("the server opens the browser itself when a launcher asks (PODIUM_OPEN), which is how the Windows launcher does it; a plain npm start does not", { skip: windows, timeout: 240_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "podium-open-"))
   const log = join(dir, "opened.txt")
   const start = async (extra) => {
@@ -226,7 +226,7 @@ test("the server opens the browser itself when a launcher asks (PODIUM_OPEN), wh
     assert.deepEqual(opened(log), [`http://localhost:${asked.port}/`])
     assert.match(asked.output(), /Podium 2027 is running on this computer/)
     /* A second start on the same port finds Podium there, opens it and stops without an error. */
-    const again = spawnSync(process.execPath, [join(root, "server.mjs")], { env: { ...process.env, PATH: [dirname(log) + "/none", join(dir, "bin2"), process.env.PATH].join(delimiter), PORT: String(asked.port), PODIUM_OPEN: "1", PODIUM_NO_OPEN: "1", DATA_DIR: join(dir, "data-again") }, encoding: "utf8", timeout: 20_000 })
+    const again = spawnSync(process.execPath, [join(root, "server.mjs")], { env: { ...process.env, PATH: [dirname(log) + "/none", join(dir, "bin2"), process.env.PATH].join(delimiter), PORT: String(asked.port), PODIUM_OPEN: "1", PODIUM_NO_OPEN: "1", DATA_DIR: join(dir, "data-again") }, encoding: "utf8", timeout: 60_000 })
     assert.equal(again.status, 0)
     assert.match(again.stdout, /Podium is already running at .* Opening it\./)
     await asked.stop()

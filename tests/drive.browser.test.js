@@ -4,8 +4,8 @@
  * never scrolling), and two thumbs at a phone's with synthetic multi-touch (steer while
  * accelerating, in portrait and in landscape). Then a race: two teams and ten computer cars, each
  * team's car driven on the keys at a laptop of its own, one into the back of the other, to the
- * flag: every car on the circuit and in the tower, the podium and the readouts the teams' own. Skipped when Chrome is not installed (set PODIUM_CHROME to point
- * at one).
+ * flag: every car on the circuit and in the tower, the podium and the readouts the teams' own.
+ * Skipped when Chrome is not installed (set PODIUM_CHROME to point at one).
  *
  * Nothing here sleeps for a while and then expects the car to have got somewhere: how far a car
  * gets in so many milliseconds of a test depends on how busy the machine is. Each step waits for
