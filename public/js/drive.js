@@ -11,10 +11,10 @@
  * the seat it watches the team's car instead. Before the start the driver can practise.
  */
 import { TRACK, LAP_M, RACING, ROAD_HALF_M, KERB_M, WALL_M, pointAt } from "/js/track.js"
-import { BASE, carSetup, createCar, step, contact, closingOn, autopilot, brakeCue, timeAt, lateralAt, distanceAt, DT, RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M } from "/js/physics.js"
+import { BASE, carSetup, createCar, step, contactWith, closingOn, autopilot, keepUp, brakeCue, timeAt, lateralAt, distanceAt, ASLEEP_S, RACE_M, RACE_LAPS, GRID_GAP_M, GRID_LAT_M } from "/js/physics.js"
 import { carFor } from "/js/car.js"
 import { carBars } from "/js/carview.js"
-import { runningOrder, timelineFor, teamsOnly, beatLine, LIGHTS } from "/js/raceday.js"
+import { runningOrder, timelineFor, teamsOnly, beatLine, clockSync, LIGHTS } from "/js/raceday.js"
 import { raceTime } from "/js/report.js"
 import { drawCar, carMark, carIcon, DRIVE_SCALE } from "/js/f1car.js"
 import { el, post, watchState, gameClock, installErrorLogging, instructionsButton, patchSlot, setText, qrImage, WORDS, mainHostOf, mainHostUp, hostLabel } from "/js/ui.js"
@@ -32,13 +32,13 @@ document.getElementById("tools").replaceChildren(instructionsButton("driver"))
 /** How often the driver's browser reports (and reads the live race), and how often a spectator reads it. */
 const REPORT_MS = 250
 const WATCH_MS = 300
-/** If the page falls this far behind the race clock (a hidden tab), the autopilot drives the gap, as the server's does. */
-const CATCH_UP_S = 0.5
 const KMH = 3.6
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x))
 
 let state = null
+/** The game's clock on this device: every answer from the game corrects it, a late one never sets it back. */
+const sync = clockSync()
 let offset = 0
 let teamId = params.get("team") || ""
 /** This browser's seat token for this game and team, if it holds the seat. */
@@ -72,7 +72,7 @@ const driving = () => Boolean(state?.race && !state.race.result && token && entr
 
 const watcher = watchState((next, off) => {
   state = next
-  offset = off
+  offset = sync(off)
   if (!gameClock(state)) return
   token = teamId ? localStorage.getItem(seatKey()) || "" : ""
   /* A seat the game no longer knows (the host freed it, or the race was cleared) is not ours any more. */
@@ -323,7 +323,8 @@ function spot(dist, lat) {
  */
 let field = []
 let fieldKey = ""
-let fieldAt = 0
+/** The race clock at which the field was last placed: contact reads how far each car has moved on since. */
+let fieldT = 0
 let focus = null
 function buildField() {
   const key = practising ? `practice:${teamId}` : `race:${state.race?.startsAt}:${state.race?.grid.length}`
@@ -348,9 +349,11 @@ function nextLine() {
 function updateField(now) {
   buildField()
   const age = snap ? Math.min(0.8, Math.max(0, (now - snap.now) / 1000)) : 0
-  /* How far a car may be moved over in one frame: five metres a second. */
-  const slide = clamp((now - fieldAt) / 1000, 0, 0.1) * 5
-  fieldAt = now
+  /* How far a car may be moved over in this frame (five metres a second), and how much of the way to where it is reported it glides: the same in a second at any frame rate. */
+  const slide = frameS * 5
+  const glide = ease(0.25)
+  const t = state.race ? raceT() : 0
+  fieldT = t
   for (let i = 0; i < field.length; i++) {
     const c = field[i]
     if (mine && c.me && (driving() || practising)) {
@@ -372,7 +375,6 @@ function updateField(now) {
     let own = false
     if (c.g.npc && c.line) {
       /* A computer car is exactly where its run puts it at this moment of the race: no need to wait to be told. */
-      const t = raceT()
       c.d = distanceAt(c.line, t)
       c.base = lateralAt(c.line, t)
       const speed = (distanceAt(c.line, t + 0.25) - c.d) / 0.25
@@ -383,11 +385,11 @@ function updateField(now) {
       const s = snap?.cars?.find((x) => x.id === c.id)
       if (!s) continue
       const target = s.f !== null ? RACE_M : Math.min(RACE_M, s.d + s.v * Math.min(1, s.m === "d" ? age + Math.max(0, snap.t - (s.at ?? snap.t)) : age))
-      c.d = Math.abs(target - c.d) > 60 ? target : c.d + (target - c.d) * 0.25
+      c.d = Math.abs(target - c.d) > 60 ? target : c.d + (target - c.d) * glide
       /* Across the road: where its driver says it is, or where its autopilot run has it at that distance. */
       own = s.l !== undefined
       const side = own ? s.l : c.line ? lateralAt(c.line, timeAt(c.line, c.d)) : c.base
-      c.base += (side - c.base) * 0.25
+      c.base += (side - c.base) * glide
       c.braking = s.v < c.v - 0.4
       c.v = s.v
       c.f = s.f
@@ -583,7 +585,7 @@ function draw(now) {
   const carY = h * (touch ? (h > w ? 0.56 : 0.62) : 0.7)
   const ahead = calm ? 60 : 40 + 44 * Math.min(1, Math.abs(me.v) / 88)
   const zoom = clamp(carY / ahead, 3.2 * ratio, 11 * ratio)
-  smoothZoom = smoothZoom ? smoothZoom + (zoom - smoothZoom) * 0.08 : zoom
+  smoothZoom = smoothZoom ? smoothZoom + (zoom - smoothZoom) * ease(0.08) : zoom
   const jolt = calm ? 0 : shake
   g.translate(w / 2 + (jolt ? Math.sin(now / 17) * jolt * 6 * ratio : 0), carY + (jolt ? Math.cos(now / 13) * jolt * 5 * ratio : 0))
   g.rotate(-heading - Math.PI / 2)
@@ -792,22 +794,10 @@ function showHud(cue, t) {
 
 /**
  * Contact is decided here, for this browser's car only, against every other car where this page
- * has it: a touch or a crash is this driver's to pay for. The others are never moved by it.
+ * has it: a touch or a crash is this driver's to pay for. The others are never moved by it. They
+ * were placed when the last frame was drawn and have moved on since, each at its own speed.
  */
-const OTHER = { dist: 0, lat: 0, v: 0, crashed: false }
-function touchOthers() {
-  let worst = 0
-  for (const c of field) {
-    /* A car that has finished is off the road. */
-    if (c.me || c.f !== null) continue
-    OTHER.dist = c.d
-    OTHER.lat = c.lat
-    OTHER.v = c.v
-    OTHER.crashed = c.crashed
-    worst = Math.max(worst, contact(mine, OTHER))
-  }
-  return worst
-}
+const touchOthers = () => contactWith(mine, field, mine.t - fieldT)
 
 /**
  * The pit wall watches the road ahead as well as the corners: closing fast on a car on this car's
@@ -815,6 +805,7 @@ function touchOthers() {
  * answer. `cue` is the corner's cue (or null); a corner that already says LIFT is left as it is.
  */
 const AHEAD = { inS: 0, lift: true, target: 0, left: false, ahead: true }
+const OTHER = { dist: 0, lat: 0, v: 0, crashed: false }
 function carAhead(cue) {
   if (cue?.lift || !mine || !driving() || mine.finished) return cue
   for (const c of field) {
@@ -830,7 +821,7 @@ function carAhead(cue) {
   return cue
 }
 
-/** One step of this browser's car, and what the driver sees of it. `alone` skips contact (practice, and catching up after the page slept). */
+/** One step of this browser's car, and what the driver sees of it. `alone` skips contact (practice, and a gap the page slept through). */
 let lastCue = null
 function drive(input, alone = false) {
   const wasCrashed = mine.crash > 0
@@ -839,15 +830,13 @@ function drive(input, alone = false) {
   feel(wasCrashed, wasSurface, alone ? 0 : touchOthers())
 }
 
-/** Advance this browser's car to the race clock: the driver's hands, or the autopilot across a gap the page slept through. */
+/**
+ * Advance this browser's car to the race clock, however many steps the frame owes: the driver's
+ * hands, or the autopilot across a gap the page slept through (as the server's covers it).
+ */
+const driveStep = (asleep) => drive(asleep ? autopilot(mine, setup) : readInput(lastCue), asleep)
 function advance(t) {
-  if (!mine || mine.finished) return
-  let steps = 0
-  while (mine.t + DT <= t && !mine.finished && steps < 20_000) {
-    const behind = t - mine.t
-    drive(behind > CATCH_UP_S ? autopilot(mine, setup) : readInput(lastCue), behind > CATCH_UP_S)
-    steps += 1
-  }
+  if (mine) keepUp(mine, t, driveStep)
 }
 
 async function exchange(now) {
@@ -872,7 +861,7 @@ async function exchange(now) {
     const data = await res.json()
     if (data && Number.isFinite(data.now)) {
       lastAnswer = Date.now()
-      offset = data.now - Date.now()
+      offset = sync(data.now - Date.now())
       if (data.cars) snap = { now: data.now, t: (data.now - data.startsAt) / 1000, cars: data.cars }
       if (data.done) watcher.refresh()
     }
@@ -886,6 +875,7 @@ function startPractice() {
   if (!t || state.race) return
   setup = carSetup(carFor(t, state.settings.budget, state.settings.stations).values)
   mine = createCar({ slot: 1, hold: 0 })
+  practiceT = 0
   practising = true
   fieldKey = ""
   shape = ""
@@ -902,11 +892,23 @@ function stopPractice() {
 }
 hud.driveExit.addEventListener("click", stopPractice)
 
+/** One step of practice: round and round the lap, alone. */
+function practiceStep() {
+  drive(readInput(lastCue), true)
+  if (mine.dist >= LAP_M) mine.dist -= LAP_M
+}
+
 let lastFrame = performance.now()
-let owed = 0
+/** The seconds the last frame took, as they really were: everything that moves on the screen moves by time, not by frames. A page that slept counts ASLEEP_S, no more. */
+let frameS = 0
+/** How much of the way to its target a value eases in this frame, for one that eases `share` of it every sixtieth of a second. */
+const ease = (share) => 1 - (1 - share) ** (frameS * 60)
+/** The practice clock: it keeps time with the wall clock while the page is awake. */
+let practiceT = 0
 function frame(stamp) {
-  const elapsed = Math.min(0.1, Math.max(0, (stamp - lastFrame) / 1000))
+  const elapsed = Math.min(ASLEEP_S, Math.max(0, (stamp - lastFrame) / 1000))
   lastFrame = stamp
+  frameS = elapsed
   try {
     if (viewOpen() && state) {
       const now = serverNow()
@@ -920,13 +922,9 @@ function frame(stamp) {
         p.y += p.vy * elapsed
       }
       if (practising) {
-        /* Practice runs on its own clock, lap after lap, at the same speed on every screen. */
-        owed += elapsed
-        while (owed >= DT) {
-          owed -= DT
-          drive(readInput(lastCue), true)
-          if (mine.dist >= LAP_M) mine.dist -= LAP_M
-        }
+        /* Practice runs on its own clock, lap after lap, at the same speed on every screen: a slow one makes more steps to a frame, not a slower car. */
+        practiceT += elapsed
+        keepUp(mine, practiceT, practiceStep)
         lastCue = draw(now)
         showHud(lastCue, 0)
         hud.lights.classList.add("hidden")

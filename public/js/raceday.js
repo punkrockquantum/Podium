@@ -21,6 +21,25 @@ export const START_LEAD_MS = 8000
 export const LIGHTS = 5
 /** A driver whose reports stop for this long is taken over by the autopilot. */
 export const DROP_S = 3
+/**
+ * The game's clock as a device reads it. Every answer from the game carries the game's time, and a
+ * `sample` is that time less the device's own at the moment the page got to the answer. A slow
+ * link or a busy page (a frame that took long) gets to it late, which makes the game's clock look
+ * earlier than it is, never later. So of the last `keep` answers, the one that puts the game's
+ * clock latest is the nearest to the truth: the race clock does not stutter, step back or fall
+ * behind because the page was slow. A clock that really has changed (the device's was set) is
+ * followed once `keep` answers have said so. Returns the offset to add to the device's clock.
+ */
+export function clockSync(keep = 8) {
+  const recent = []
+  return (sample) => {
+    if (Number.isFinite(sample)) {
+      recent.push(sample)
+      if (recent.length > keep) recent.shift()
+    }
+    return recent.length ? Math.max(...recent) : 0
+  }
+}
 /** Once the first car has finished, the others have this long to finish. */
 export const FINISH_GRACE_S = 20
 /** No driver can cover more ground than the autopilot's run played this much faster, plus a few metres: the ceiling for a reported position. */

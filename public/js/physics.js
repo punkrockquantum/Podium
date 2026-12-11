@@ -254,6 +254,32 @@ export function step(car, setup, input) {
 }
 
 /**
+ * A page this far behind its clock was asleep (a hidden tab, a locked phone), not slow: for the
+ * time before that nobody was at the wheel. Dropped frames and a slow device stay well inside it.
+ */
+export const ASLEEP_S = 1
+/** No page is asked for more steps than this in one frame: five minutes of them, the longest race there is. */
+const MOST_STEPS = Math.ceil(MAX_RACE_S / DT)
+
+/**
+ * Bring `car` up to `clock` (seconds, on the car's own clock `car.t`) in whole steps, however long
+ * ago the page drew its last frame: the car keeps time with the clock, not with the screen, so at
+ * 20 frames a second, or with frames dropped, it covers the same road in the same time as at 60,
+ * and a crash lasts as long. `drive(asleep)` makes one step (it must call step() once). The steps
+ * within ASLEEP_S of the clock are the driver's, whose hands are where they were; when the gap is
+ * longer the page slept, and `asleep` is true for the part before that: the caller decides who
+ * drives a car nobody was watching. Returns the number of steps made.
+ */
+export function keepUp(car, clock, drive) {
+  let steps = 0
+  while (car.t + DT <= clock && !car.finished && steps < MOST_STEPS) {
+    drive(clock - car.t > ASLEEP_S)
+    steps += 1
+  }
+  return steps
+}
+
+/**
  * Contact with one other car, decided for `car` alone and applied to it: call it after each step,
  * for every other car on the track. Each driver's page decides for its own car; a car on autopilot
  * holds its line and is never moved, so `other` ({ dist, lat, v, crashed }) is only read.
@@ -300,6 +326,33 @@ export function contact(car, other) {
   }
   /* Run into from behind: not this car's doing. */
   return 0
+}
+
+const OTHER = { dist: 0, lat: 0, v: 0, crashed: false }
+
+/**
+ * Contact with every other car on the road, after one step of `car`: the worst of it (0, 1 or 2,
+ * as contact() says). `others` are the cars where the driver's page last placed them ({ d, lat, v,
+ * crashed, f: its finishing time or null, me: this car itself }), and `since` is how long ago that
+ * was on the car's clock, in seconds: each has moved on at its own speed since. A page that draws
+ * few frames makes many steps between two of them; without this its car would close on cars that
+ * stood still meanwhile, and touch them from several metres further back than a page drawing sixty.
+ * Cars placed longer ago than ASLEEP_S are not where anyone knows (the page slept): no contact.
+ */
+export function contactWith(car, others, since = 0) {
+  let worst = 0
+  if (since > ASLEEP_S) return worst
+  for (let i = 0; i < others.length; i++) {
+    const c = others[i]
+    /* A car that has finished is off the road. */
+    if (c.me || c.f !== null) continue
+    OTHER.dist = c.d + c.v * since
+    OTHER.lat = c.lat
+    OTHER.v = c.v
+    OTHER.crashed = c.crashed
+    worst = Math.max(worst, contact(car, OTHER))
+  }
+  return worst
 }
 
 /**
