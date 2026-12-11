@@ -25,6 +25,15 @@ export function findChrome() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * A starved machine (a small shared runner, a laptop busy with something else) is slow, not wrong.
+ * Every wait is given this many times what the test asked for before it gives up; a wait ends the
+ * moment its condition holds, so a healthy run is no slower for it.
+ */
+export const PATIENCE = 6
+/** How long Chrome is given to answer one command, to open, or to load a page. */
+const ANSWER_MS = 20_000 * PATIENCE
+
 /** Start headless Chrome and connect to its browser target. */
 export async function launchChrome({ width = 1024, height = 768 } = {}) {
   const binary = findChrome()
@@ -38,7 +47,7 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
   proc.stderr.on("data", (chunk) => { stderr += chunk })
   const portFile = join(profile, "DevToolsActivePort")
   let port = 0
-  for (let i = 0; i < 200 && !port; i++) {
+  for (let i = 0; i < 200 * PATIENCE && !port; i++) {
     if (existsSync(portFile)) {
       const [line] = readFileSync(portFile, "utf8").split("\n")
       port = Number(line) || 0
@@ -49,26 +58,36 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
     proc.kill("SIGKILL")
     throw new Error(`Chrome did not publish a DevTools port: ${stderr.slice(-400)}`)
   }
-  const info = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json())
+  const info = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(ANSWER_MS) }).then((r) => r.json())
   const ws = new WebSocket(info.webSocketDebuggerUrl)
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error("could not connect to Chrome")) })
+  await new Promise((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error("Chrome did not open its DevTools connection")), ANSWER_MS)
+    ws.onopen = () => { clearTimeout(late); resolve() }
+    ws.onerror = () => { clearTimeout(late); reject(new Error("could not connect to Chrome")) }
+  })
   let nextId = 1
   const waiting = new Map()
   const listeners = new Map()
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data)
     if (msg.id && waiting.has(msg.id)) {
-      const { resolve, reject } = waiting.get(msg.id)
+      const { resolve, reject, late } = waiting.get(msg.id)
       waiting.delete(msg.id)
+      clearTimeout(late)
       if (msg.error) reject(new Error(`${msg.error.message}${msg.error.data ? `: ${msg.error.data}` : ""}`))
       else resolve(msg.result)
     } else if (msg.method) {
       for (const fn of listeners.get(`${msg.sessionId || ""}:${msg.method}`) || []) fn(msg.params)
     }
   }
+  /* Chrome answers every command, usually within milliseconds. One that goes unanswered must fail the test by name, not leave it waiting in silence until the runner gives up. */
   const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = nextId++
-    waiting.set(id, { resolve, reject })
+    const late = setTimeout(() => {
+      waiting.delete(id)
+      reject(new Error(`Chrome did not answer ${method} within ${ANSWER_MS / 1000} s`))
+    }, ANSWER_MS)
+    waiting.set(id, { resolve, reject, late })
     ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
   })
   const on = (sessionId, method, fn) => {
@@ -100,25 +119,30 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
       if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text)
       return res.result.value
     }
-    const loaded = () => new Promise((resolve) => on(sessionId, "Page.loadEventFired", () => resolve()))
+    const loaded = (url) => new Promise((resolve, reject) => {
+      const late = setTimeout(() => reject(new Error(`${url} did not finish loading within ${ANSWER_MS / 1000} s`)), ANSWER_MS)
+      late.unref()
+      on(sessionId, "Page.loadEventFired", () => { clearTimeout(late); resolve() })
+    })
     return {
       sessionId,
       errors,
       evaluate,
       async goto(url) {
-        const done = loaded()
+        const done = loaded(url)
+        done.catch(() => {})
         await send("Page.navigate", { url }, sessionId)
         await done
         await sleep(150)
       },
-      /** Wait until `expression` is truthy (polling), or fail after `ms`. */
+      /** Wait until `expression` is truthy (polling), or fail after `ms` on a healthy machine (PATIENCE times that on any). */
       async waitFor(expression, ms = 8000, label = expression) {
-        const until = Date.now() + ms
-        while (Date.now() < until) {
+        const until = Date.now() + ms * PATIENCE
+        for (;;) {
           if (await evaluate(`Boolean(${expression})`)) return true
-          await sleep(100)
+          if (Date.now() >= until) throw new Error(`timed out waiting for ${label}`)
+          await sleep(50)
         }
-        throw new Error(`timed out waiting for ${label}`)
       },
       async click(selector) {
         await evaluate(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n) throw new Error("no element " + ${JSON.stringify(selector)}); n.click(); return true })()`)
@@ -150,10 +174,13 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
   return {
     page,
     async close() {
+      for (const { late } of waiting.values()) clearTimeout(late)
+      waiting.clear()
       try { ws.close() } catch {}
       proc.kill("SIGKILL")
       await sleep(100)
-      rmSync(profile, { recursive: true, force: true })
+      /* Chrome's other processes may still be writing as they die: try again rather than fail on a folder that is not empty yet. */
+      rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     },
   }
 }

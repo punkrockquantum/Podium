@@ -740,8 +740,10 @@ function showStanding(me) {
     view.dataset.lat = mine.lat.toFixed(2)
     view.dataset.speed = mine.v.toFixed(1)
     view.dataset.crashes = String(mine.crashes)
+    view.dataset.offs = String(mine.offs)
     view.dataset.touches = String(touches)
     view.dataset.surface = String(mine.surface)
+    view.dataset.clock = mine.t.toFixed(2)
   }
 }
 
