@@ -584,7 +584,7 @@ test("the race: enter from the hub → take the wheel on a phone → practise �
     /* The driver's next report (four a second) carries the car's place to the server. */
     let cars = []
     const driven = () => cars.find((c) => c.id === "t1" && c.m === "d" && c.d > 0)
-    for (const until = Date.now() + 8000 * PATIENCE; !driven() && Date.now() < until; await sleep(100)) cars = (await live()).cars
+    for (const until = Date.now() + 8000 * PATIENCE; !driven() && Date.now() < until; await sleep(100)) cars = (await live()).cars || []
     assert.ok(driven(), `the server has the driver's reports: ${JSON.stringify(cars.find((c) => c.id === "t1"))}`)
     assert.deepEqual(cars.filter((c) => c.m === "a" && c.id.startsWith("t")).map((c) => c.id).sort(), ["t2", "t3"], "a car with no driver is driven by the autopilot")
     assert.equal(cars.length, 12)
@@ -600,8 +600,9 @@ test("the race: enter from the hub → take the wheel on a phone → practise �
     app.getState().version += 1
     await phone.waitFor(`document.getElementById("hudLap").textContent === "Lap 3/3"`, 15_000, "the driver's car on its last lap")
     /* The driver's next report carries the car's new place to the server. */
-    for (const until = Date.now() + 4000 * PATIENCE; !(cars = (await live()).cars).every((c) => c.d > 3000) && Date.now() < until;) await sleep(100)
-    assert.ok(cars.every((c) => c.d > 3000 && c.f === null), `every car is on its last lap: ${JSON.stringify(cars)}`)
+    const lastLap = () => cars.length === 12 && cars.every((c) => c.d > 3000)
+    for (const until = Date.now() + 4000 * PATIENCE; !lastLap() && Date.now() < until; await sleep(100)) cars = (await live()).cars || []
+    assert.ok(lastLap() && cars.every((c) => c.f === null), `every car is on its last lap: ${JSON.stringify(cars)}`)
     assert.equal(cars.find((c) => c.id === "t1").m, "d", "and the driver still has the car")
     await projector.waitFor(`document.getElementById("raceLap").textContent === "Lap 3 / 3"`, 8000, "the projector's lap counter")
 
