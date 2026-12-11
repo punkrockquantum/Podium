@@ -1,5 +1,7 @@
 # Podium 2027
 
+Looking for the account delivery dashboard? [Run Account Atlas](account-desk/README.md). It is a separate local app; the game instructions below are unchanged.
+
 ## Run it on the day
 
 Three steps, about five minutes, on a Mac or a Windows laptop. No account is needed.

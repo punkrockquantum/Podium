@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#103e38">
+  <title>Account Atlas</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./forms.css">
+  <script type="module" src="./dashboard.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#workspace">Skip to account workspace</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="wordmark" href="./" aria-label="Account Atlas home">
+        <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="8" fill="#104b43"/>
+          <g fill="none" stroke="#e7f2ce" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6.8 22.2 11.4-6.4 11 6.4-11 6.4z"/><path d="m6.8 17.9 11.4-6.4 11 6.4"/><path d="m6.8 13.6 11.4-6.4 11 6.4"/>
+          </g>
+        </svg>
+        <span>Account Atlas</span>
+      </a>
+      <span class="masthead-descriptor">Delivery intelligence</span>
+      <div id="account-controls" class="account-controls"></div>
+    </div>
+  </header>
+  <main id="workspace" class="workspace" tabindex="-1">
+    <div id="app">
+      <div class="state-panel" role="status"><h1>Loading workspace…</h1></div>
+    </div>
+    <noscript><p class="state-panel">Enable JavaScript to view account history and evidence.</p></noscript>
+  </main>
+  <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
+  <dialog id="atlas-detail" class="atlas-detail" aria-labelledby="detail-title">
+    <div id="detail-content"></div>
+  </dialog>
+
+  <!-- Decorative survey plate. No account data is represented by this drawing. -->
+  <template id="survey-plate">
+    <svg class="survey-plate" viewBox="0 0 560 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <defs>
+        <pattern id="survey-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+          <path d="M32 0H0V32" fill="none" stroke="#acd4b8" stroke-opacity=".14" stroke-width=".8"/>
+          <circle r="1" fill="#b5d3b6" opacity=".48"/>
+        </pattern>
+        <linearGradient id="plate-mask"><stop offset="0" stop-color="black"/><stop offset=".25" stop-color="white"/></linearGradient>
+        <mask id="plate-edge"><rect width="560" height="220" fill="url(#plate-mask)"/></mask>
+      </defs>
+      <g mask="url(#plate-edge)">
+        <rect width="560" height="220" fill="url(#survey-grid)"/>
+        <g fill="none" stroke="#9fc7a7" stroke-width=".95" stroke-opacity=".56">
+          <path d="M-20 174C71 185 50 125 121 132S180 169 221 95 272 4 332 36s100 65 134 7 70-56 117-30"/>
+          <path d="M-20 184C72 197 56 135 120 142s67 38 110-44S280 17 337 49s98 60 136-1 75-57 114-24"/>
+          <path d="M-15 194C77 211 68 142 122 152s65 40 114-47S287 30 341 61s97 55 138-8 71-52 112-17"/>
+          <path d="M-4 206C79 227 74 151 126 163s65 38 116-51S297 46 348 74s98 48 137-17 73-43 110-9"/>
+          <path d="M2 218C87 236 84 162 131 175s65 34 119-54S305 60 353 87s94 42 138-24 74-35 106-1"/>
+          <path d="M13 230C95 242 95 175 139 188s63 29 119-56S316 77 363 101s89 33 135-32 69-30 101 7"/>
+          <path d="M57 239C99 222 108 191 146 202s65 18 123-63 56-46 105-23 84 23 132-42 64-22 96 14"/>
+          <path d="M101 220C149 200 157 248 207 213s75-108 117-96 106 64 156 9 53-80 120-22"/>
+          <path d="M126 232C166 225 169 257 220 222s68-102 108-91 100 59 153 10 54-85 122-22"/>
+          <path d="M145 245C186 248 189 252 231 229s65-99 102-84 96 51 149 8 56-81 120-19"/>
+          <path d="M-10 161C65 169 51 114 119 121s100 28 126-60S305 3 339 17s91 68 122 17 70-53 117-37"/>
+          <path d="M-7 149C56 156 54 100 118 110s99 27 119-55S304-13 341 4s90 69 117 18 64-53 118-35"/>
+          <path d="M-6 136C50 143 53 89 116 98s93 29 111-50S301-31 346-8s84 60 106 20 57-55 104-45"/>
+          <path d="M-15 121C42 134 55 76 114 85s89 36 102-42S280-40 322-29"/>
+          <path d="M-19 109C38 115 56 63 110 72s87 41 96-36S266-41 309-43"/>
+        </g>
+        <g fill="none" stroke="#d8e6ab" stroke-width="1.1">
+          <path d="m161 155 80-62 77 18 94-67 88 17" stroke-dasharray="3.3 4.5"/>
+          <g fill="#184e44"><circle cx="161" cy="155" r="3.7"/><circle cx="241" cy="93" r="3.7"/><circle cx="318" cy="111" r="3.7"/><circle cx="412" cy="44" r="3.7"/><circle cx="500" cy="61" r="3.7"/></g>
+          <circle cx="318" cy="111" r="10" stroke-opacity=".55"/>
+          <path d="M308 111h-4m28 0h-4m-10-10v-4m0 28v-4"/>
+        </g>
+      </g>
+    </svg>
+  </template>
+</body>
+</html>
