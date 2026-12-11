@@ -645,6 +645,17 @@ server referees progress, not contact, and a crash costs only the driver who rep
 car's autopilot run follows from its saved grid entry alone, the race still classifies correctly if
 the server loses its live snapshot mid-race (a restart, or a cloud host putting the game to sleep).
 
+**A slow or busy screen.** The car keeps time with the clock, not with the screen. However few
+frames a device draws (an older iPad, a phone busy with something else), each frame steps the car
+through every sixtieth of a second since the last one, with the driver's hands as they are now: the
+car covers the same road in the same time at 6 frames a second as at 60, a crash lasts its three
+seconds, and the server gets the same reports. The other cars are measured where they are at each
+of those steps, not where the last frame drew them. Only a page that was really away for more than
+a second (a locked phone, a tab in the background) is treated differently: in the race the
+autopilot drives the car for the time the page missed, and practice carries on from where it was.
+The page sets the game's clock by the server's answers, and an answer it got round to late never
+sets that clock back.
+
 **Each readout** shows:
 
 - one line: "You found 1.26 s per lap and started P1; you finished P2 of 10 teams, and beat 2 of 2
@@ -1139,11 +1150,24 @@ The suites (`node:test`, no dependencies) cover:
   portrait and in landscape, with nothing scrolling or zooming; then a race with two teams and ten
   computer cars: twelve cars on the projector's circuit, each the new drawing with its own name
   plate (none covering another), twelve lines in the timing tower with the computer cars marked;
-  the driver's car drawn on the road in its team's colour; the driver lets the field go, drives
-  flat out into the back of a car braking for the first corner and crashes on the tarmac, which
-  the projector shows; the car is put back and carries on; at the flag the podium has the two
-  teams and no computer car, the classification all twelve, and the readouts are the teams' only,
-  each with the computer cars it beat; no JavaScript errors.
+  the driver's car drawn on the road in its team's colour; both teams' drivers, each at a laptop,
+  let the field go; the second parks its car in the first one's lane a little way up the road, and
+  the first drives flat out into the back of it and crashes on the tarmac, which the projector
+  shows; the car is put back and carries on, and the car it ran into has lost nothing; at the flag
+  the podium has the two teams and no computer car, the classification all twelve, and the
+  readouts are the teams' only, each with the computer cars it beat; no JavaScript errors.
+- **Frames** (no browser): the driver's loop fed regular frames at 60, 20 and 6 a second, irregular
+  ones from 8 ms to nearly a second, and one long frame every second. In practice the car is in the
+  same place at the same time, step for step, and a crash shows and ends at the same moments. In
+  the race the car keeps the race clock, a slow page is never handed to the autopilot (only one
+  that slept is), a whole race finishes in the same time with every report accepted by the
+  officials however late the answers were heard, and the car ahead is caught at the same moment.
+  The game's clock is not set back by a late answer.
+- **A busy machine is slow, not wrong.** The browser tests wait for what they check (the car where
+  it should be, a line on the screen) and not for a length of time; a moment that passes, like the
+  five lights or a three-second crash, is noted by the page itself; and every wait is given six
+  times what a healthy machine needs before it fails, saying what it was waiting for. The suite
+  passes with every file running at once on a single core.
 - **Browser** (headless Chrome, skipped if Chrome is not installed): from an empty game with no host
   action, a team adds itself on a table iPad, sees the mission card with nothing selected and nothing
   marked, opens and closes the hint without the page moving, locks three dials (the page holds still
