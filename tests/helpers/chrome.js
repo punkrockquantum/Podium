@@ -33,6 +33,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export const PATIENCE = 6
 /** How long Chrome is given to answer one command, to open, or to load a page. */
 const ANSWER_MS = 20_000 * PATIENCE
+/** How long Chrome is given to quit when asked, and to die when killed. */
+const QUIT_MS = 5000 * PATIENCE
 
 /** Start headless Chrome and connect to its browser target. */
 export async function launchChrome({ width = 1024, height = 768 } = {}) {
@@ -45,6 +47,12 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
   ], { stdio: ["ignore", "ignore", "pipe"] })
   let stderr = ""
   proc.stderr.on("data", (chunk) => { stderr += chunk })
+  const gone = new Promise((resolve) => proc.once("exit", resolve))
+  /** Wait until Chrome's process has gone, for `ms` at most. */
+  const exited = (ms) => new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    gone.then(() => { clearTimeout(timer); resolve() })
+  })
   const portFile = join(profile, "DevToolsActivePort")
   let port = 0
   for (let i = 0; i < 200 * PATIENCE && !port; i++) {
@@ -87,6 +95,7 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
       waiting.delete(id)
       reject(new Error(`Chrome did not answer ${method} within ${ANSWER_MS / 1000} s`))
     }, ANSWER_MS)
+    late.unref()
     waiting.set(id, { resolve, reject, late })
     ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
   })
@@ -189,13 +198,29 @@ export async function launchChrome({ width = 1024, height = 768 } = {}) {
   return {
     page,
     async close() {
+      /* Ask Chrome to quit, so that every one of its processes has stopped writing before its folder is removed; only a Chrome that does not is killed. */
+      send("Browser.close").catch(() => {})
+      await exited(QUIT_MS)
       for (const { late } of waiting.values()) clearTimeout(late)
       waiting.clear()
       try { ws.close() } catch {}
-      proc.kill("SIGKILL")
-      await sleep(100)
-      /* Chrome's other processes may still be writing as they die: try again rather than fail on a folder that is not empty yet. */
-      rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      if (proc.exitCode === null && proc.signalCode === null) {
+        proc.kill("SIGKILL")
+        await exited(QUIT_MS)
+      }
+      /*
+       * A process of a Chrome that was killed may still be writing as it dies: try again for a
+       * while. A folder that will not go is left to the system's temporary files; closing never
+       * fails a test, or leaves the Chromes and servers after it open and the run waiting on them.
+       */
+      for (let tries = 0; tries < 50; tries++) {
+        try {
+          rmSync(profile, { recursive: true, force: true })
+          break
+        } catch {
+          await sleep(200)
+        }
+      }
     },
   }
 }
